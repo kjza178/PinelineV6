@@ -136,7 +136,9 @@
           <label class="switch"><input type="checkbox" id="pub-auto"><span></span>Tự đăng khi render xong</label>
           <label class="inline">Chế độ <select id="films-privacy"><option value="unlisted">Không công khai</option><option value="private">Riêng tư</option><option value="public">Công khai</option></select></label>
           <label class="inline">Hẹn giờ <select id="pub-sched"><option value="0">Đăng ngay</option><option value="1">Sau 1 giờ</option><option value="2">Sau 2 giờ</option><option value="3">Sau 3 giờ</option><option value="6">Sau 6 giờ</option><option value="12">Sau 12 giờ</option><option value="24">Sau 1 ngày</option></select></label>
+          <label class="inline" title="Số video tải lên YouTube CÙNG LÚC (cả máy): 1 video nhiều kênh hoặc nhiều video 1 kênh. Mỗi kênh có hạn mức riêng của YouTube.">Cùng lúc <select id="pub-conc"><option value="1">1 video</option><option value="2">2 video</option><option value="3">3 video</option><option value="4">4 video</option></select></label>
           <span id="pub-note" class="mut small"></span>
+          <div id="pub-active" class="pub-active small" hidden></div>
         </div>
         <div class="pub-r">
           <button type="button" class="btn sm primary" id="pub-sel" disabled title="Đăng các phim đã tích lên kênh đang chọn">Đăng phim đã chọn</button>

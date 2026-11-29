@@ -1769,6 +1769,8 @@ async function loadPubCfg() {
     $("#pub-sched").value = String(Math.round(Number(pubCfg.schedule_hours) || 0));
     // 2026-11-27: công tắc luôn bật/tắt được (lưu AUTO_PUBLISH) — trước bị khoá theo cờ instance
     $("#pub-auto").checked = !!r.effective;
+    if (r.upload_concurrency) $("#pub-conc").value = String(r.upload_concurrency);
+    api("GET", "/api/auto-publish/state").then(paintPubActive, (e) => console.warn("trạng thái đăng:", e.message));
     $("#pub-auto").disabled = false;
     const star = (ytAcc?.accounts || []).find((a) => a.default);
     $("#pub-note").textContent = r.effective
@@ -2373,6 +2375,7 @@ function connect() {
     } catch (_) { /* event không có text */ }
   });
   es.addEventListener("series.conflict", () => loadConflicts());
+  es.addEventListener("auto_publish.state", (e) => paintPubActive(JSON.parse(e.data)));   // đăng YouTube song song
   // E8: cấu hình đổi ở nơi khác (tab khác, Trợ lý AI, films_ui) → làm mới phần đang hiện phụ thuộc cấu hình
   es.addEventListener("config.changed", () => { if (curView === "films") loadPubCfg(); });
   es.addEventListener("test_channel.changed", (e) => {      // đăng nhập kênh test xong (callback Google)
@@ -2554,6 +2557,22 @@ $("#films-status").addEventListener("change", loadFilms);
 $("#films-block").addEventListener("change", loadFilms);
 $("#films-hide-gone").addEventListener("change", loadFilms);
 ["#pub-auto", "#films-privacy", "#pub-sched"].forEach((sel) => $(sel).addEventListener("change", savePubCfg));
+$("#pub-conc").addEventListener("change", async (e) => {
+  try { await api("POST", "/api/auto-publish/config", { upload_concurrency: Number(e.target.value) }); say(`Đăng tối đa ${e.target.value} video cùng lúc`); }
+  catch (err) { say("Không lưu được: " + err.message, "err"); }
+});
+// 2026-11-30: danh sách video ĐANG đăng (song song) + bỏ qua từng video
+function paintPubActive(st) {
+  const box = $("#pub-active"); if (!box) return;
+  const act = (st && st.active_uploads) || [];
+  box.hidden = !act.length;
+  box.innerHTML = act.map((a) => `<div class="row-ctl"><span class="grow">▲ ${esc(a.title || a.job_id)} → <b>${esc((ytAcc?.accounts || []).find((x) => x.id === a.account_id)?.title || a.account_id || "?")}</b> · ${esc(a.stage || "")} ${a.progress ? a.progress + "%" : ""}</span>`
+    + `<button type="button" class="btn sm ghost" data-skip-job="${esc(a.job_id)}" data-skip-acc="${esc(a.account_id || "")}">Bỏ qua</button></div>`).join("");
+}
+$("#pub-active").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-skip-job]"); if (!b) return;
+  act(b, "Đã yêu cầu bỏ qua video này", () => api("POST", "/api/auto-publish/skip-current", { job_id: b.dataset.skipJob, account_id: b.dataset.skipAcc }));
+});
 $("#pub-skip").addEventListener("click", (e) => {
   if (!confirm("Bỏ qua video đang tải lên YouTube?")) return;
   // 2026-11-27: huỷ upload TRONG server (auto_publisher) — trước chỉ gọi yt_uploader cũ nên không dừng được

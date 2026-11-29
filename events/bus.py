@@ -20,7 +20,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Iterator
 
-THROTTLED = {"stage.progress", "job.touched"}   # job.touched: V6 F3 (state.index)
+THROTTLED = {"stage.progress", "job.touched", "auto_publish.state"}   # job.touched: V6 F3 (state.index)
+# auto_publish.state (2026-11-30): tiến độ các lượt đăng YouTube song song — giữ bản mới nhất, ≤ 4/s
 
 
 @dataclass

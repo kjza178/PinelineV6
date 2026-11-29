@@ -108,7 +108,11 @@ def test_auto_publisher_no_fallback_thumb_on_ai_failure(tmp_path):
     mock_db_con = MagicMock()
     mock_db_con.__enter__.return_value = MagicMock()
 
-    with patch("agents.auto_publisher.load_config", return_value={"enabled": True, "privacy": "unlisted", "generate_ai_thumb": True}), \
+    # 2026-11-30: work/ + data/ của auto_publisher trỏ thư mục tạm — trước test ghi manifest vào work/ THẬT của repo,
+    # lần chạy sau thấy «đã đăng» (yt_uploads) → hỏng khi chạy riêng.
+    with patch("agents.auto_publisher.ROOT", tmp_path), \
+         patch("agents.auto_publisher.DATA_DIR", tmp_path / "data"), \
+         patch("agents.auto_publisher.load_config", return_value={"enabled": True, "privacy": "unlisted", "generate_ai_thumb": True}), \
          patch("agents.auto_publisher.film_db.get", return_value=row), \
          patch("agents.auto_publisher.film_db.query", return_value=[row]), \
          patch("agents.auto_publisher.film_db.sync_one"), \

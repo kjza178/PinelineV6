@@ -1,5 +1,19 @@
 # CHANGELOG — V6
 
+## 2026-11-30
+- **Đăng YouTube song song:** 1 video lên NHIỀU kênh cùng lúc và NHIỀU video lên 1 kênh cùng lúc. Mỗi lượt = cặp
+  (job, kênh): khoá riêng `work/<job>/.upload.<kênh>.lock`; khoá toàn cục thành `YT_UPLOAD_CONCURRENCY` ô (1–4, mặc định
+  2; Phim đã làm → «Cùng lúc»). Hàng đăng chạy tối đa N lượt song song (trước: tuần tự 1 video). Cùng 1 cặp không
+  bao giờ chạy 2 lần; 2 kênh cùng đăng 1 video dài thì chỉ 1 luồng cắt phần. Danh sách «đang đăng» + tiến độ từng
+  lượt qua SSE `auto_publish.state` (không polling), nút «Bỏ qua» riêng từng lượt (`POST /api/auto-publish/skip-current`
+  {job_id?, account_id?}; không body = mọi lượt). Hết hạn mức YouTube → ngừng nhận lượt mới, lượt đang chạy làm nốt.
+- **Đăng tiếp (resume upload):** phiên tải lên của YouTube lưu ở `data/yt_resume/` (theo kênh + file + kích thước +
+  thời điểm sửa). Đứt mạng / restart server / tắt máy → lần đăng sau hỏi YouTube đã nhận bao nhiêu byte rồi tải TIẾP
+  (phiên ≤ 6 ngày); phiên đã xong phía YouTube → nhận luôn video (không đăng trùng); file đổi / phiên hết hạn → tải
+  mới. Lỗi mạng / 5xx tạm thời → tự thử lại đoạn đó (`next_chunk(num_retries=5)`) thay vì bỏ cả video.
+- Test `v5/test_meta_and_thumb` không còn ghi manifest vào `work/` thật (lần chạy sau tưởng đã đăng → hỏng khi chạy
+  riêng). **Cần restart server.**
+
 ## 2026-11-29
 - **«Suy nghĩ» (reasoning_effort) riêng từng nhà cung cấp** (`<ENV>_REASONING_EFFORT`; trang nhà cung cấp + bảng Nâng
   cao). Đo thật relay Keyora (`docs/design/2026-11-29-keyora-bench.md`): glm-5.3-flash mặc định suy nghĩ dài — 20 câu
