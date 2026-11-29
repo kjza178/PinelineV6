@@ -458,6 +458,15 @@ def _vad_slice_asr(
               f"{_max_failed_ratio():.0%}): " + "; ".join(f"@{a:.0f}s {m}" for a, _, m in failed[:5]), flush=True)
     return out
 
+def audio_sig(wav: Path) -> list | None:
+    """Chữ ký audio.wav (cỡ, mtime_ns) — đổi nguồn / tách lại audio → khác chữ ký."""
+    try:
+        st = Path(wav).stat()
+        return [int(st.st_size), int(st.st_mtime_ns)]
+    except OSError:
+        return None
+
+
 def run_asr_nano(
     work_dir: str | Path,
     device: str = "auto",
@@ -626,6 +635,7 @@ def run_asr_nano(
             "status": "done", "engine": ENGINE, "model": MODEL_ID,
             "asr_path": str(asr_path), "srt_path": str(srt_path),
             "n_segments": len(rows), "language": "zh", "sidecar": tag,
+            "audio_sig": audio_sig(wav),          # C6: nano_fa chỉ dùng lại khi cùng audio
         }
         if prog_path is not None:
             prog_path.write_text(json.dumps({**result, "progress": 100,

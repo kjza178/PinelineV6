@@ -219,10 +219,16 @@ def run_asr_paraformer(
                         keep_end=sl["vad_end"],
                     )
                     chars2.extend(ch)
+                    # C8 (2026-11-29): chỉ giữ câu có tâm nằm trong cửa sổ VAD GỐC của slice (pad/overlap chỉ để mồi
+                    # ngữ cảnh) — trước giữ cả câu ở phần chồng → slice kề nhau ra câu trùng.
+                    kst, ken = float(sl["vad_start"]), float(sl["vad_end"])
                     for s in _parse_funasr_result(r1, audio_dur=ee - ss):
+                        a, b = s["start"] + ss, s["end"] + ss
+                        if not (kst <= (a + b) / 2.0 <= ken):
+                            continue
                         segs2.append({
-                            "start": round(s["start"] + ss, 3),
-                            "end": round(s["end"] + ss, 3),
+                            "start": round(max(a, kst - 0.05), 3),
+                            "end": round(min(b, ken + 0.05), 3),
                             "text": s["text"],
                         })
                     if (i + 1) % 30 == 0 or i + 1 == nsl:
