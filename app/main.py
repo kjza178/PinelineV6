@@ -246,6 +246,9 @@ def _v6_router(inst: Instance) -> APIRouter:
             raise HTTPException(400, str(e)) from e
         if out["changed"]:
             bus.publish("config.changed", {"changed": out["changed"]})
+            # B10 (2026-11-29): bật / sửa AI trên máy → job đang chờ thử lại soát chạy lại ngay
+            from services import translate_wake
+            out["woke"] = translate_wake.on_ai_changed(out["changed"])
         return {"ok": True, **out}
 
     @r.get(V6_PREFIX + "/ai")
@@ -282,6 +285,8 @@ def _v6_router(inst: Instance) -> APIRouter:
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         bus.publish("config.changed", {"changed": out["changed"]})
+        from services import translate_wake      # B10: thêm / sửa nhà tùy chỉnh → đánh thức job đang chờ soát
+        out["woke"] = translate_wake.on_ai_changed(out["changed"])
         return out
 
     @r.delete(V6_PREFIX + "/ai/custom-provider/{name}")

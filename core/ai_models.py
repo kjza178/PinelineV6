@@ -381,6 +381,12 @@ def save_custom_provider(spec: dict, *, api_key: str | None = None, editing: str
         old = _provider(editing)
         if not str(api_key or "").strip() and old.key():
             updates[f"{pre_new}_API_KEY"] = old.key()
+        # B13 (2026-11-29): đổi tên → giữ MAX_TOKENS / CONCURRENCY đã chỉnh (trước bị xoá, về mặc định)
+        from core.config import get as _cfg_get
+        for suf in ("MAX_TOKENS", "CONCURRENCY"):
+            v = str(_cfg_get(f"{custom.env_prefix(editing)}_{suf}", "") or "").strip()
+            if v:
+                updates[f"{pre_new}_{suf}"] = v
         for suf in ("API_KEY", "BASE_URL", "MAX_TOKENS", "CONCURRENCY"):
             updates[f"{custom.env_prefix(editing)}_{suf}"] = None
     if str(api_key or "").strip():

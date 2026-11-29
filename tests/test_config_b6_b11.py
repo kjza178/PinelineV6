@@ -1,0 +1,37 @@
+"""B6 + B11 (2026-11-29): core.config."""
+import json
+import threading
+
+import core.config as config
+
+
+def _setup(tmp_path, monkeypatch, data):
+    f = tmp_path / "pineline.config.json"
+    f.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(config, "_cfg_file", f)
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    for k in ("SIMPLE_MODEL", "X", config.FROM_FILE_ENV, config.FORCED_ENV):
+        monkeypatch.delenv(k, raising=False)
+    config._load_cfg(force=True)
+    return f
+
+
+def test_b6_cleared_model_not_taken_from_stale_env(tmp_path, monkeypatch):
+    f = _setup(tmp_path, monkeypatch, {"SIMPLE_MODEL": "deepseek/old", "X": 1})
+    config.inject_env()                                    # tiến trình khởi động: env = bản chép từ file
+    assert config.get("SIMPLE_MODEL") == "deepseek/old"
+    # tiến trình KHÁC (UI) xoá model → file không còn key; tiến trình này vẫn còn env cũ
+    f.write_text(json.dumps({"X": 1}), encoding="utf-8")
+    config._load_cfg(force=True)
+    assert config.get("SIMPLE_MODEL", "mặc-định") == "mặc-định"
+
+
+def test_b11_concurrent_saves_keep_all_keys(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch, {})
+    ts = [threading.Thread(target=config.save_config, args=({f"K{i}": str(i)},)) for i in range(20)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    data = json.loads((tmp_path / "pineline.config.json").read_text(encoding="utf-8"))
+    assert all(data.get(f"K{i}") == str(i) for i in range(20))

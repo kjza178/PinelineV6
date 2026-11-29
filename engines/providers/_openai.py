@@ -207,11 +207,42 @@ def chat_message(
     raise _error(provider, f"gọi thất bại sau {retries} lần: {last}", last)
 
 
+def _last_json_object(text: str) -> str | None:
+    """Khối {...} hợp lệ CUỐI CÙNG trong text (model suy luận hay viết JSON đáp án ở cuối phần suy nghĩ)."""
+    import json as _json
+    dec = _json.JSONDecoder()
+    best = None
+    i = text.find("{")
+    while i >= 0:
+        try:
+            _, end = dec.raw_decode(text, i)
+            best = text[i:end]
+            i = text.find("{", end)
+        except ValueError:
+            i = text.find("{", i + 1)
+    return best
+
+
 def chat_text(provider: Provider, model: str, messages: list[dict], **kw) -> str:
-    """Như chat_message nhưng trả text. Model chỉ trả phần suy luận (reasoning_content) → dùng phần đó."""
+    """Như chat_message nhưng trả text.
+    B7 (2026-11-29): trước — content rỗng thì trả NGUYÊN phần suy luận (reasoning_content) → «tên phim» / tiêu đề =
+    cả đoạn suy nghĩ. Nay: bỏ khối <think>…</think> trong content; content rỗng + json_mode → lấy JSON cuối trong phần
+    suy luận; không có → lỗi rõ (người gọi thử lại / dùng dự phòng) thay vì trả rác."""
+    import re as _re
     msg = chat_message(provider, model, messages, **kw)
-    content = str(msg.get("content") or "").strip()
-    return content or str(msg.get("reasoning_content") or "").strip()
+    content = str(msg.get("content") or "")
+    content = _re.sub(r"(?is)<think>.*?</think>", "", content).strip()
+    if content:
+        return content
+    reasoning = str(msg.get("reasoning_content") or "").strip()
+    if reasoning and kw.get("json_mode"):
+        js = _last_json_object(reasoning)
+        if js:
+            return js
+    if reasoning:
+        raise _error(provider, f"model {model} chỉ trả phần suy nghĩ, không có câu trả lời (hết max_tokens khi "
+                               f"đang suy luận?) — tăng MAX_TOKENS hoặc chọn model không suy luận")
+    return ""
 
 
 # ── Danh sách model thật của nhà cung cấp (GET {base}/models) ──

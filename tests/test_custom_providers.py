@@ -164,3 +164,16 @@ def test_third_party_400_param_autofix(conf, monkeypatch, err, fixed):
 def test_broken_custom_json_is_ignored(conf):
     cfg.save_config({"CUSTOM_PROVIDERS": "[{không phải json"})
     assert custom.providers() == {} and providers.resolve("x/y") is None
+
+
+def test_b13_rename_keeps_max_tokens_and_concurrency(conf, monkeypatch):
+    for k in ("CUSTOM_OPENROUTER_MAX_TOKENS", "CUSTOM_OPENROUTER_CONCURRENCY", "CUSTOM_OR2_MAX_TOKENS",
+              "CUSTOM_OR2_CONCURRENCY", "CUSTOM_OR2_BASE_URL"):
+        monkeypatch.delenv(k, raising=False)
+    _add()
+    cfg.save_config({"CUSTOM_OPENROUTER_MAX_TOKENS": "16000", "CUSTOM_OPENROUTER_CONCURRENCY": "4"})
+    ai_models.save_custom_provider({"name": "or2", "label": "OR2", "base_url": "https://openrouter.ai/api/v1"},
+                                   editing="openrouter")
+    d = _file(conf)
+    assert d.get("CUSTOM_OR2_MAX_TOKENS") == "16000" and d.get("CUSTOM_OR2_CONCURRENCY") == "4"
+    assert "CUSTOM_OPENROUTER_MAX_TOKENS" not in d

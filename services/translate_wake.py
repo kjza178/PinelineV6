@@ -4,7 +4,9 @@ from __future__ import annotations
 
 def _ai_key(k: str) -> bool:
     k = str(k or "").upper()
-    return "MODEL" in k or "API_KEY" in k or "BASE_URL" in k or k.startswith(("PROVIDER", "PRESET"))
+    # B10 (2026-11-29): + nhà tùy chỉnh (CUSTOM_*) và AI trên máy (LLAMA_* / LOCAL_* / OLLAMA_*)
+    return ("MODEL" in k or "API_KEY" in k or "BASE_URL" in k
+            or k.startswith(("PROVIDER", "PRESET", "CUSTOM_", "LLAMA", "LOCAL_", "OLLAMA", "SIMPLE_LOCAL")))
 
 
 def on_ai_changed(changed) -> list[str]:

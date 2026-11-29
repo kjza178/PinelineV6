@@ -105,6 +105,25 @@ def _decode(text: str | None):
     return data
 
 
+def _check_shift(lines: list, want: set[int]) -> None:
+    """B9 (2026-11-29): model đánh số lệch ±1 (trả i+1 cho câu i) → bản dịch gán NHẦM câu mà không ai bắt. Dấu hiệu:
+    có i NGOÀI lô, thiếu i trong lô, và tập i trả về khớp tập lô dời ±1 → coi lô hỏng (BadOutput → thử lại lô)."""
+    got: set[int] = set()
+    for it in lines:
+        if isinstance(it, dict) and isinstance(it.get("vi"), str) and it["vi"].strip():
+            try:
+                got.add(int(it.get("i")))
+            except (TypeError, ValueError):
+                continue
+    if len(want) < 3 or not (got - want) or want <= got:
+        return
+    for d in (1, -1):
+        shifted = {w + d for w in want}
+        if len(got & shifted) >= 0.8 * len(want) and len(got & shifted) > len(got & want):
+            raise BadOutput(f"đánh số lệch {d:+d} (trả {sorted(got - want)[:5]} ngoài lô, thiếu "
+                            f"{sorted(want - got)[:5]})")
+
+
 def parse_lines(text: str | None, want: set[int]) -> dict[int, dict]:
     """Parse CHẶT. Trả {i: {vi, spk, to, conf, ok}} chỉ cho i ∈ want có vi chuỗi khác rỗng.
     Ném BadOutput khi rỗng / cụt / không phải JSON trọn / thiếu "lines" (list).
@@ -116,6 +135,7 @@ def parse_lines(text: str | None, want: set[int]) -> dict[int, dict]:
         lines = data["lines"]
     else:
         raise BadOutput("thiếu khoá \"lines\" (list)")
+    _check_shift(lines, want)
     out: dict[int, dict] = {}
     conflict: set[int] = set()
     for it in lines:

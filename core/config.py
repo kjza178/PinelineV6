@@ -78,6 +78,15 @@ def _from_file_keys() -> set[str]:
     return {k for k in (os.environ.get(FROM_FILE_ENV) or "").split(",") if k}
 
 
+# B6 (2026-11-29): key LLM mà inject_env ÉP từ file vào env. Xoá (để trống) key đó trong Cài đặt → file không còn,
+# get() trước rơi về env = giá trị cũ chép lúc khởi động (sidecar / tiến trình con dùng model cũ tới khi restart).
+FORCED_ENV = "PINELINE_CFG_FORCED"
+
+
+def _forced_keys() -> set[str]:
+    return {k for k in (os.environ.get(FORCED_ENV) or "").split(",") if k}
+
+
 def inject_env() -> None:
     """Chép pineline.config.json (rồi config.json) vào os.environ để tiến trình con kế thừa.
     Key LLM: file ghi đè env. Key khác: chỉ đặt khi env chưa có, và đánh dấu là "từ file"."""
@@ -102,6 +111,7 @@ def inject_env() -> None:
                 os.environ[k] = sv
                 marked.add(k)
     os.environ[FROM_FILE_ENV] = ",".join(sorted(marked))
+    os.environ[FORCED_ENV] = ",".join(sorted(forced | _forced_keys()))
 
 
 def get(key: str, default: str | None = None) -> str | None:
@@ -116,6 +126,8 @@ def get(key: str, default: str | None = None) -> str | None:
         v = _CFG.get(key)
         if v is not None and str(v).strip() != "":
             return str(v)
+        if _CFG and key in (_from_file_keys() | _forced_keys()):
+            return default        # B6: env chỉ là bản chép từ file lúc khởi động — file đã xoá key → mặc định
         v = os.getenv(key)
         if v:
             return v
@@ -135,7 +147,13 @@ def save_config(updates: dict) -> dict:
 
     fix 2026-11-15: http_routes/routes_uploader_settings gọi hàm này nhưng nó chưa từng tồn tại (V4/V5/V6) → lưu
     cài đặt ở trang cũ luôn lỗi 500."""
-    from core.fileio import atomic_write_json
+    from core.fileio import atomic_write_json, file_lock
+    # B11 (2026-11-29): đọc-sửa-ghi trong khoá liên tiến trình (server + sidecar + UI lưu cùng lúc → mất khoá vừa lưu)
+    with file_lock(_cfg_file, timeout=15.0):
+        return _save_config_locked(updates, atomic_write_json)
+
+
+def _save_config_locked(updates: dict, atomic_write_json) -> dict:
     _load_cfg(force=True)
     data = dict(_CFG) if isinstance(_CFG, dict) else {}
     for k, v in (updates or {}).items():

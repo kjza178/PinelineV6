@@ -1805,6 +1805,17 @@ def _chat_turn(
     raise RuntimeError(" | ".join(errs) if len(errs) > 1 else errs[0])
 
 
+_NO_NATIVE_TOOLS: set[str] = set()
+
+
+def _tools_unsupported(e: BaseException) -> bool:
+    import re as _re
+    text = " | ".join(str(x) for x in (e, e.__cause__, e.__context__) if x is not None)
+    return bool(_re.search(r"(tool|function)[ _-]?(call(ing)?|choice|s)?[^|]{0,60}(not|un)[ _-]?support|"
+                           r"does not support (tools|function)|tools? (is|are) not (supported|allowed)|"
+                           r"unknown (field|parameter)[^|]{0,30}tool|unrecognized[^|]{0,30}tool", text, _re.I))
+
+
 def _chat_turn_model(
     messages: list[dict],
     use_tools: bool,
@@ -1816,10 +1827,21 @@ def _chat_turn_model(
     hit = _providers.resolve(model)
     if hit is not None:
         prov, bare = hit
-        return _providers.chat_message(prov, bare, messages, temperature=0.2, max_tokens=2048,
-                                       tools=TOOLS if use_tools else None,
-                                       tool_choice=(tool_choice if tool_choice is not None else "auto") if use_tools else None,
-                                       retries=3, timeout=180)
+        # B8 (2026-11-29): nhà tùy chỉnh không hỗ trợ tools (400 «tools/function calling not supported») → trước lỗi MỖI
+        # lượt. Nay nhớ model đó và lùi về giao thức text {tool,args}|{final} qua engines.llm.chat.
+        if use_tools and model in _NO_NATIVE_TOOLS:
+            return _chat_turn_text_protocol(messages, model, via_llm=True)
+        try:
+            return _providers.chat_message(prov, bare, messages, temperature=0.2, max_tokens=2048,
+                                           tools=TOOLS if use_tools else None,
+                                           tool_choice=(tool_choice if tool_choice is not None else "auto") if use_tools else None,
+                                           retries=3, timeout=180)
+        except Exception as e:  # noqa: BLE001
+            if use_tools and _tools_unsupported(e):
+                print(f"[agent] {model} không hỗ trợ tools ({str(e)[:160]}) → dùng giao thức text", flush=True)
+                _NO_NATIVE_TOOLS.add(model)
+                return _chat_turn_text_protocol(messages, model, via_llm=True)
+            raise
     # fix 2026-11-15: Aurora (chatgpt/… aurora/…) và Ollama (local/<tên>) trước đây bị gửi nhầm tới AGENT_BASE_URL /
     # LLM_BASE_URL (llama :8083) kèm tên model đó → Agent / Agent dự phòng chọn Aurora không chạy. Nay đi qua
     # engines.llm.chat (đúng đường Aurora / Ollama) bằng giao thức JSON {tool,args} | {final} (không cần native tools).

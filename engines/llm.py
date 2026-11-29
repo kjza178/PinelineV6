@@ -286,7 +286,18 @@ def _chatgpt_chat(
             candidates.append(alt)
 
     last_err: Exception | None = None
+    # B4 (2026-11-29): Aurora treo → trước: 4 model × N base × 3 lần × timeout ≈ tới ~3 giờ giữ 1 lô, rồi lặng lẽ
+    # đổi gpt-6 → mini. Nay: tổng thời gian ≤ AURORA_TOTAL_TIMEOUT_SEC (mặc định max(2×timeout, 600 s)); timeout / mất
+    # kết nối là lỗi của MÁY CHỦ → không đổi sang model khác (chỉ đổi model khi model đó trả rỗng / lỗi riêng).
+    try:
+        total = float(os.environ.get("AURORA_TOTAL_TIMEOUT_SEC") or 0) or max(2.0 * float(timeout or 60), 600.0)
+    except ValueError:
+        total = max(2.0 * float(timeout or 60), 600.0)
+    deadline = time.time() + total
+    server_down = False
     for chosen in candidates:
+        if server_down or time.time() >= deadline:
+            break
         payload: dict = {
             "model": chosen,
             "messages": messages,
@@ -302,8 +313,12 @@ def _chatgpt_chat(
             if key:
                 headers["Authorization"] = f"Bearer {key}"
             for attempt in range(max(1, min(retries, 3))):
+                if time.time() >= deadline:
+                    print(f"[llm] chatgpt: quá {total:.0f}s tổng (AURORA_TOTAL_TIMEOUT_SEC) — dừng thử", flush=True)
+                    break
                 try:
-                    r = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                    r = requests.post(url, headers=headers, json=payload,
+                                      timeout=max(5.0, min(float(timeout or 60), deadline - time.time())))
                     if r.status_code in (401, 403) and key:
                         # thử lại không token (Aurora pool nội bộ)
                         headers.pop("Authorization", None)
@@ -332,9 +347,16 @@ def _chatgpt_chat(
                     if sc in (400, 413, 422):
                         raise LLMUnavailable(f"Aurora/ChatGPT {sc} (no-retry): {e}") from e
                     last_err = e
+                    if isinstance(e, (requests.Timeout, requests.ConnectionError)):
+                        server_down = True
                     wait = min(2 ** attempt, 6)
                     print(f"[llm] chatgpt lỗi {base} {chosen} ({attempt + 1}): {e} — {wait}s", flush=True)
                     time.sleep(wait)
+        if server_down and chosen != m:
+            break
+    if server_down:
+        print(f"[llm] chatgpt: máy chủ Aurora không trả lời (timeout / mất kết nối) — không đổi sang model khác",
+              flush=True)
     raise LLMUnavailable(f"Aurora/ChatGPT thất bại: {last_err} — {_machine.aurora_missing_hint()}")
 
 
@@ -711,6 +733,15 @@ def chat(
     is_cloud = False
 
     llama_active = get_llama_models(llama_base)
+
+    # B5 (2026-11-29): «<tiền tố>/<model>» mà tiền tố không phải nhà cung cấp nào (nhà tùy chỉnh đã xoá, JSON
+    # CUSTOM_PROVIDERS hỏng, gõ nhầm) → trước bị gửi NGẦM sang llama-server (dịch bằng model máy mà không ai biết).
+    if "/" in m and not m.lower().startswith(("llama/", "local/")) and m not in (llama_active or []):
+        pfx = m.split("/", 1)[0]
+        raise LLMUnavailable(
+            f"Model «{m}»: không có nhà cung cấp «{pfx}» (nhà tùy chỉnh đã xoá hoặc cấu hình hỏng?) — chọn lại model "
+            "trong Cài đặt → AI dịch."
+        )
 
     if is_cloud:
         pass  # đã set target_*
