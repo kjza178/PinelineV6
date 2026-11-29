@@ -184,4 +184,26 @@ def job_status(job_id: str) -> dict:
         pending = []
     return {"job_id": job_id, "targets": targets_of(data), "uploads": uploads_of(data), "pending": pending,
             "privacy": pt.get("privacy"), "schedule_hours": pt.get("schedule_hours"),
-            "done": bool(jq.is_wired_done(_work_dir(job_id)))}
+            "done": bool(jq.is_wired_done(_work_dir(job_id))), **split_info(data)}
+
+
+def split_info(data: dict) -> dict:
+    """2026-11-29: video dài hơn giới hạn YouTube → đăng thành nhiều phần (services/yt_split). Chỉ đọc manifest
+    (không ffprobe ở GET): thời lượng từ bước tải / ghép; link từng phần đã đăng theo kênh."""
+    from services import yt_split
+    st = data.get("stages") if isinstance(data.get("stages"), dict) else {}
+    dur = 0.0
+    for k in ("mux", "download"):
+        try:
+            dur = dur or float((st.get(k) or {}).get("duration_sec") or 0)
+        except (TypeError, ValueError):
+            pass
+    n = yt_split.n_parts_for(dur) if (dur and yt_split.enabled()) else 1
+    allp = data.get("yt_upload_parts") if isinstance(data.get("yt_upload_parts"), dict) else {}
+    part_urls = {}
+    for acc, cur in allp.items():
+        if isinstance(cur, dict):
+            tot = int(cur.get("_total") or 0)
+            part_urls[str(acc)] = [cur.get(str(k)) or "" for k in range(1, tot + 1)]
+    return {"duration_sec": dur, "split_parts": n, "split_limit_h": round(yt_split.max_part_sec() / 3600, 2),
+            "part_urls": part_urls}

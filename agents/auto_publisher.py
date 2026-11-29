@@ -793,8 +793,15 @@ def _revert_job_to_done(job_id: str, error_msg: str | None = None) -> None:
 
 
 def _oversized_youtube_reasons(row: dict | None, out_path: str | Path | None) -> list[str]:
-    """Lý do file quá dài/nặng cho YouTube (dùng từ chối auto-publish)."""
+    """Lý do file quá dài/nặng cho YouTube (dùng từ chối auto-publish). 2026-11-29: bật tự chia phần
+    (services/yt_split, mặc định bật) → không từ chối — file dài được cắt thành nhiều phần khi đăng."""
     reasons: list[str] = []
+    try:
+        from services import yt_split
+        if yt_split.enabled():
+            return reasons
+    except Exception as e:  # noqa: BLE001
+        print(f"[auto-publish] đọc cấu hình chia phần: {e}", flush=True)
     try:
         dur = float((row or {}).get("duration_sec") or 0)
     except Exception:
@@ -1058,6 +1065,101 @@ def publish_job(
         if stop_q:
             with _lock:
                 _active_jobs.discard(job_id)
+
+
+# ───────────── 2026-11-29: video dài hơn giới hạn YouTube (12 h) → chia nhiều phần khi đăng ─────────────
+def _upload_parts_for(job_id: str, out_path: str | Path) -> list[dict]:
+    """[{part, total, path, …}] — 1 phần = đăng nguyên file (ngắn, hoặc tắt YT_AUTO_SPLIT)."""
+    from services import yt_split
+    one = [{"part": 1, "total": 1, "path": str(out_path)}]
+    if not yt_split.enabled():
+        return one
+    from engines.split_parts import probe_duration
+    dur = probe_duration(out_path)
+    if yt_split.n_parts_for(dur, Path(out_path).stat().st_size) <= 1:
+        return one
+    update_auto_state(current_stage="splitting", progress_percent=55)
+
+    def _prog(k, n):
+        touch_active_locks()
+        update_auto_state(current_stage=f"cắt phần {k}/{n}")
+    return yt_split.ensure_parts(_work_dir(job_id), out_path, duration_sec=dur, on_progress=_prog)
+
+
+def _split_done_urls(job_id: str, account_id: str) -> dict[str, str]:
+    try:
+        d = json.loads((_work_dir(job_id) / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"[auto-publish] {job_id}: đọc manifest (phần đã đăng): {e}", flush=True)
+        return {}
+    allp = d.get("yt_upload_parts") if isinstance(d.get("yt_upload_parts"), dict) else {}
+    cur = allp.get(str(account_id or "")) if isinstance(allp.get(str(account_id or "")), dict) else {}
+    return {str(k): str(v) for k, v in cur.items() if v}
+
+
+def _save_split_url(job_id: str, account_id: str, total: int, k: int, url: str) -> None:
+    def fn(d):
+        allp = d.get("yt_upload_parts") if isinstance(d.get("yt_upload_parts"), dict) else {}
+        cur = allp.get(str(account_id or "")) if isinstance(allp.get(str(account_id or "")), dict) else {}
+        if cur.get("_total") not in (None, total):          # số phần đổi (file gốc đổi) → bỏ link cũ
+            cur = {}
+        cur["_total"] = total
+        cur[str(k)] = url
+        allp[str(account_id or "")] = cur
+        d["yt_upload_parts"] = allp
+    js.mutate(_work_dir(job_id), fn)
+
+
+def _upload_split(job_id: str, parts: list[dict], *, title: str, desc: str, tags, thumb_path, privacy: str,
+                  publish_at: str | None, account_id: str, category_id: str) -> dict[str, Any]:
+    """Đăng lần lượt từng phần; phần đã đăng (manifest.yt_upload_parts[kênh]) bỏ qua → lỗi giữa chừng đăng tiếp
+    được, không đăng trùng. Trả như upload_to_youtube (yt_url = phần 1) + part_urls."""
+    from services import yt_split
+    n = len(parts)
+    done = _split_done_urls(job_id, account_id)
+    if done.get("_total") not in (None, str(n)):
+        done = {}
+    urls: list[str] = []
+    first_id = ""
+    for p in parts:
+        k = int(p["part"])
+        url = done.get(str(k))
+        if url:
+            print(f"[auto-publish] {job_id}: phần {k}/{n} đã đăng trước đó: {url}", flush=True)
+        else:
+            update_auto_state(current_stage=f"uploading {k}/{n}", progress_percent=60)
+            touch_active_locks()
+            r = upload_to_youtube(
+                video_path=p["path"], title=yt_split.part_title(title, k, n),
+                description=yt_split.part_description(desc, k, n, urls), tags=tags, thumb_path=thumb_path,
+                privacy=privacy, publish_at=publish_at, account_id=account_id, category_id=category_id)
+            if not r.get("ok"):
+                r = dict(r)
+                r["error"] = f"phần {k}/{n}: {r.get('error') or 'upload lỗi'} (đã đăng {len(urls)} phần — đăng lại sẽ tiếp từ phần {k})"
+                return r
+            url = r["yt_url"]
+            _save_split_url(job_id, account_id, n, k, url)
+        urls.append(url)
+        if k == 1:
+            first_id = url.rsplit("/", 1)[-1]
+    print(f"[auto-publish] {job_id}: đã đăng đủ {n} phần: {', '.join(urls)}", flush=True)
+    return {"ok": True, "yt_url": urls[0], "video_id": first_id, "title": yt_split.part_title(title, 1, n),
+            "part_urls": urls, "privacy": privacy, "publish_at": publish_at}
+
+
+def _cleanup_split_parts_if_all_published(job_id: str) -> None:
+    """Mọi kênh đã gán (publish_to) đều đăng xong → xoá work/<job>/yt_parts (file cắt nặng ~ bằng bản gốc)."""
+    try:
+        from services import yt_publish, yt_split
+        data = json.loads((_work_dir(job_id) / "manifest.json").read_text(encoding="utf-8"))
+        ups = yt_publish.uploads_of(data)
+        pending = [t["id"] for t in yt_publish.targets_of(data) if t["id"] not in ups]
+        if pending:
+            print(f"[auto-publish] {job_id}: giữ yt_parts — còn kênh chưa đăng: {pending}", flush=True)
+            return
+        yt_split.remove_parts(_work_dir(job_id))
+    except Exception as e:  # noqa: BLE001
+        print(f"[auto-publish] {job_id}: dọn yt_parts lỗi: {e}", flush=True)
 
 
 def _publish_job_internal(
@@ -1335,19 +1437,25 @@ def _publish_job_internal(
             publish_at_iso = publish_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
             print(f"[auto-publish] {job_id}: Hẹn giờ xuất bản lúc {publish_at_iso} (sau {schedule_hours}h)", flush=True)
 
-        # 5. Upload lên YouTube qua API
+        # 5. Upload lên YouTube qua API. 2026-11-29: video > giới hạn 12 h → cắt nhiều phần, đăng lần lượt
         touch_active_locks()
-        up_res = upload_to_youtube(
-            video_path=out_path,
-            title=final_title,
-            description=final_desc,
-            tags=final_tags,
-            thumb_path=thumb_path,
-            privacy=privacy,
-            publish_at=publish_at_iso,
-            account_id=account_id,
-            category_id=cfg.get("category_id", "24"),
-        )
+        parts = _upload_parts_for(job_id, out_path)
+        if len(parts) > 1:
+            up_res = _upload_split(job_id, parts, title=final_title, desc=final_desc, tags=final_tags,
+                                   thumb_path=thumb_path, privacy=privacy, publish_at=publish_at_iso,
+                                   account_id=account_id, category_id=cfg.get("category_id", "24"))
+        else:
+            up_res = upload_to_youtube(
+                video_path=out_path,
+                title=final_title,
+                description=final_desc,
+                tags=final_tags,
+                thumb_path=thumb_path,
+                privacy=privacy,
+                publish_at=publish_at_iso,
+                account_id=account_id,
+                category_id=cfg.get("category_id", "24"),
+            )
     except UploadSkipped as e_skip:
         print(f"[auto-publish] ⏭ Đã bỏ qua upload {job_id}: {e_skip}", flush=True)
         _skip_current.clear()
@@ -1432,8 +1540,10 @@ def _publish_job_internal(
         ups[str(account_id or "")] = yt_url
         m.data["yt_uploads"] = ups
         js.persist(m)
-    except Exception:
-        pass
+    except Exception as e_mf:  # noqa: BLE001
+        print(f"[auto-publish] {job_id}: ghi manifest sau khi đăng lỗi: {e_mf}", flush=True)
+    if up_res.get("part_urls"):
+        _cleanup_split_parts_if_all_published(job_id)
 
     # 8. Ghi nhận lịch sử upload vào upload_history.jsonl
     try:

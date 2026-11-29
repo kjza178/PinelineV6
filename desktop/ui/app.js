@@ -573,8 +573,11 @@ function paintYtJob(force) {
   const s = ytJob, accs = ytAcc?.accounts || [];
   if (s.error) { body.innerHTML = `<div class="err">${esc(s.error)}</div>`; return; }
   const tgt = new Set((s.targets || []).map((t) => t.id)), ups = s.uploads || {}, pend = new Set(s.pending || []);
+  const pu = s.part_urls || {};
   const rows = accs.map((a) => {
-    const st = ups[a.id] ? `<a href="${esc(ups[a.id])}" data-ext>✓ đã đăng</a>`
+    const parts = (pu[a.id] || []);
+    const st = parts.length > 1 ? `${parts.map((u, i) => u ? `<a href="${esc(u)}" data-ext>✓ phần ${i + 1}</a>` : `<span class="tag">phần ${i + 1} chưa đăng</span>`).join(" ")}`
+      : ups[a.id] ? `<a href="${esc(ups[a.id])}" data-ext>✓ đã đăng</a>`
       : pend.has(a.id) ? '<span class="tag info">đang chờ đăng</span>'
       : tgt.has(a.id) ? `<span class="tag">${s.done ? "chưa đăng" : "đăng khi job xong"}</span>` : "";
     return `<label class="yt-row"><input type="checkbox" class="yt-pick" value="${esc(a.id)}"${tgt.has(a.id) || ups[a.id] ? " checked" : ""}${ups[a.id] ? " disabled" : ""}>
@@ -585,6 +588,7 @@ function paintYtJob(force) {
   body.innerHTML = `<div id="yt-job">
     <p class="sub">${s.done ? "Job đã xong — chọn kênh rồi bấm «Đăng ngay»." : "Job chưa xong — chọn kênh, job render xong sẽ <b>tự đăng</b> lên các kênh đã chọn."}
       Mỗi kênh đăng 1 lần; tiêu đề / mô tả / ảnh bìa tự tạo khi đăng.</p>
+    ${s.split_parts > 1 ? `<div class="callout">Video dài ${(s.duration_sec / 3600).toFixed(1)} giờ — quá giới hạn 12 giờ của YouTube. Khi đăng sẽ <b>tự chia ${s.split_parts} phần</b> (mỗi phần ≤ ${s.split_limit_h} giờ, cắt ở chỗ ngắt thoại), tiêu đề thêm «(Phần 1/${s.split_parts})»…</div>` : ""}
     ${accs.length ? `<div class="yt-rows">${rows}</div>` : '<div class="callout warn">Chưa có kênh YouTube — thêm ở «Phim đã làm» → Kênh YouTube.</div>'}
     ${oldUps.length ? `<p class="sub small">Đã đăng trước đây: ${oldUps.map(([, u]) => `<a href="${esc(u)}" data-ext>${esc(u)}</a>`).join(" · ")}</p>` : ""}
     <div class="row-ctl">

@@ -1,5 +1,15 @@
 # CHANGELOG — V6
 
+## 2026-11-29
+- **Video dài hơn 12 giờ tự chia phần khi đăng YouTube** (YouTube không nhận video > 12 h / > 256 GB). Trước: tự đăng
+  TỪ CHỐI file > 11,5 h. Nay (`services/yt_split.py`, mặc định bật): file dài hơn `YT_SPLIT_MAX_HOURS` (11,5) → cắt N
+  phần đều nhau (mốc dời về khoảng lặng gần nhất ±90 s), cắt không nén lại (`-c copy`, phần có thể chồng vài giây,
+  không hụt), đăng lần lượt «<tiêu đề> (Phần k/N)», mô tả phần sau có link các phần trước. Lỗi / «Bỏ qua» giữa chừng
+  → đăng lại tiếp từ phần chưa đăng (`manifest.yt_upload_parts[kênh]`), không đăng trùng. Phần cắt ở
+  `work/<job>/yt_parts/` (cần chỗ trống ≈ bằng file gốc), tự xoá khi mọi kênh đã gán đăng xong; `output.mp4` giữ
+  nguyên. Tab «YouTube» của job báo trước «sẽ chia N phần» + link từng phần. Tắt: `YT_AUTO_SPLIT=0`.
+  **Cần restart server.**
+
 ## 2026-11-28
 - **Nhà cung cấp AI tùy chỉnh** (Cài đặt → AI dịch → «+ Thêm nhà cung cấp khác…»): dùng mọi dịch vụ có API chuẩn
   OpenAI — OpenAI, Gemini, OpenRouter, Groq, Mistral, xAI, Moonshot, Anthropic (mẫu điền sẵn địa chỉ) hoặc máy chủ AI
