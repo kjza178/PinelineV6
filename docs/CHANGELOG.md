@@ -1,6 +1,9 @@
 # CHANGELOG — V6
 
 ## 2026-11-29
+- **Job xong ngoài hàng chờ («Chạy tự động», «Chạy», làm lại 1 bước) tự đăng lên kênh đã gán** — hook ghi manifest
+  (`server._publish_on_done_hook`); trước chỉ runner hàng chờ + ghép Full nền làm việc này. Xoá job gỡ luôn bản ghi
+  hàng đăng YouTube của job (+ part). **Cần restart server.** (`docs/fixes/2026-11-29-bughunt-dot3.md`, mục cuối)
 - **Soát lại sau sửa đợt 2–3** (4 subagent; `docs/fixes/2026-11-29-bughunt-dot3.md` mục «Soát lại»). **Cần restart server
   + sidecar.** Dừng rồi Chạy lại: lượt mới đợi lượt cũ thoát hẳn, không còn chạy chồng / mất Dừng; không xoá được job
   đang chạy, vừa Dừng, đang ghép Full hay part đang bận; «Chạy» phim ≥ 3 h đi đường tự chia part; job xong ngoài hàng

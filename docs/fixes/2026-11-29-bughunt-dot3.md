@@ -103,3 +103,13 @@ Còn lại (P3, chưa sửa — ghi để làm sau): đánh thức job park ngo�
 `/films/merge-parts` không đi qua `_SPLIT_MERGE_QUEUED`; `server_down` của Aurora dính cả lượt gọi; model llama có «/»
 không tiền tố `llama/` phụ thuộc llama trả lời trong 2 s.
 Lưu ý: một lần chạy pytest đã ghi `data/films.db` (file có trong git) — test nào đó dùng DB thật; đã khôi phục file.
+
+
+## Kiểm lại 5 lỗi luồng của mục «Soát lại» (2026-11-29, phiên khác)
+| Lỗi | Kết quả kiểm code | Thêm |
+|---|---|---|
+| «Chạy» phim ≥ 3 h ASR cả phim (B7) | Đúng: `start_job` → `_needs_split_path` → đưa vào hàng chờ (tự chia part). «Chạy tự động» vốn đã qua `_check_and_run_auto_split_parts` | — |
+| Job xong ngoài hàng chờ không tự đăng (B8) | **Còn sót**: chỉ runner hàng chờ + ghép Full nền gọi `publish_on_done`; «Chạy tự động» / «Chạy» / làm lại 1 bước render xong không ai xếp đăng | `server._publish_on_done_hook` (hook ghi manifest): job chuyển sang Xong bằng bất kỳ đường nào → `publish_on_done` (kênh đã gán) hoặc `enqueue_publish` (công tắc Tự đăng). Gọi trùng vô hại (bỏ kênh đã có link, bản ghi gộp theo (job, kênh)). Test `tests/test_publish_on_done_hook.py` |
+| Video quá dài bị từ chối kẹt hàng đăng (B9) | Đúng: `publish_job` từ chối → `_dequeue_job_record`; `enqueue_publish` từ chối trước khi ghi bản ghi | — |
+| Instance test đăng hộ hàng của v6 (R5) | Đúng: drain chỉ xử lý `_own_record` (job có trong work root của instance) | **Hệ quả phụ**: bản ghi của job đã XOÁ không instance nào xử lý → nằm mãi, đếm sai «đang chờ đăng». `delete_job` nay gỡ bản ghi hàng đăng của job + part |
+| Tập ngắn hỏng ASR vì 1 đoạn lỗi (R6) | Đúng: ngưỡng = max(2 % thời lượng thoại, `ASR_MAX_FAILED_SEC`=10 s); hết VRAM sau khi thử lại vẫn báo lỗi | — |
