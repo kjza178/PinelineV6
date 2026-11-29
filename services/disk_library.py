@@ -37,6 +37,24 @@ def _norm(p: str | Path) -> str:
     return os.path.normcase(os.path.normpath(str(p or "")))
 
 
+def _keys(p: str | Path) -> set[str]:
+    """F7 (2026-11-29): khoá so «đã làm» — đường thô VÀ đường thật (qua junction / ổ mạng / symlink). Trước: job lưu
+    orig_path thô, quét thư viện thấy đường khác (Hongguo 2 báo đường thật) → phim đã làm vẫn hiện «sẵn sàng»."""
+    raw = _norm(p)
+    out = {raw} if raw else set()
+    try:
+        real = _norm(os.path.realpath(str(p)))
+        if real:
+            out.add(real)
+    except (OSError, ValueError) as e:
+        print(f"[disk_library] realpath {p} lỗi: {e}", flush=True)
+    return out
+
+
+def _is_done(p: str | Path, done: set[str]) -> bool:
+    return bool(_keys(p) & done)
+
+
 def root() -> Path:
     from core import machine
     return machine.library_dir()
@@ -91,8 +109,8 @@ POSTER_NAMES = ("poster.jpg", "poster.jpeg", "poster.png", "poster.webp", "cover
 def poster(name: str) -> Path | None:
     import agents.hongguo_bridge as hg
     _, hg_root, _ = _hg_library_cached()
-    for base in (hg_root, root()):
-        folder = hg.safe_child(base, name) if base else None
+    cands = [hg.safe_child(base, name) if base else None for base in (hg_root, root())] + [folder_of(name)]
+    for folder in cands:
         if folder and folder.is_dir():
             for n in POSTER_NAMES:
                 p = folder / n
@@ -102,6 +120,21 @@ def poster(name: str) -> Path | None:
 
 
 _HG_CACHE: dict = {"at": 0.0, "val": ({}, None, "")}
+
+
+def folder_of(name: str) -> Path | None:
+    """F4 (2026-11-29): thư mục của 1 phim theo tên — trong thư mục gốc, KHÔNG có thì thư mục Hongguo 2 báo cho phim đó
+    (phim lưu ngoài gốc — đã hiện ở «Phim chờ làm» từ 11-27 nhưng Gộp / Xoá / Dọn / Poster / Test BQ trước không thấy)."""
+    import agents.hongguo_bridge as hg
+    p = hg.safe_child(lib_dir(), str(name))
+    if p is not None and p.exists():
+        return p
+    hg_items, _, _ = _hg_library_cached()
+    hgi = hg_items.get(str(name)) or {}
+    f = Path(str(hgi.get("folder") or ""))
+    if str(hgi.get("folder") or "") and f.name == str(name) and f.is_dir():
+        return f
+    return p
 
 
 def lib_dir() -> Path:
@@ -167,10 +200,12 @@ def _imported() -> set[str]:
                 print(f"[disk_library] đọc {mf} lỗi: {e}", flush=True)
                 continue
             if op:
-                out.add(_norm(op))
+                out |= _keys(op)
     try:
         import core.film_db as film_db
-        out |= {k for k in film_db.source_keys() if k}
+        for k in film_db.source_keys():
+            if k:
+                out |= _keys(k)
     except Exception as e:  # noqa: BLE001
         print(f"[disk_library] đọc films.db lỗi (bỏ qua phần đã làm cũ): {e}", flush=True)
     return out
@@ -226,7 +261,7 @@ def scan(lib: Path | None = None, fresh: bool = False) -> dict:
             continue
         if p.is_file():
             if p.suffix.lower() in VIDEO_EXT and not p.name.endswith((".tmp.mp4", ".part")):
-                items.append(_item(p.name, p.stem, p, "done" if _norm(p) in done else "ready", episodes=1))
+                items.append(_item(p.name, p.stem, p, "done" if _is_done(p, done) else "ready", episodes=1))
             continue
         if not p.is_dir():
             continue
@@ -236,12 +271,23 @@ def scan(lib: Path | None = None, fresh: bool = False) -> dict:
         info = hg.inspect_series_folder(p)
         frags = hg._list_episode_frags(p)
         n = len(frags)
+        stale_new = 0
         if info.get("merged_file"):
             f = p / info["merged_file"]
-            state = "done" if _norm(f) in done else "ready"
+            state = "done" if _is_done(f, done) else "ready"
+            # F3 (2026-11-29): tập tải SAU khi gộp (mới hơn file gộp > 60 s) → file gộp thiếu tập → «cần gộp lại»
+            # (trước: có file gộp là «sẵn sàng»). Chỉ so mtime — quét phải nhanh, không ffprobe.
+            try:
+                mt = f.stat().st_mtime
+                stale_new = sum(1 for x in frags if x.stat().st_mtime > mt + 60)
+            except OSError as e:
+                print(f"[disk_library] stat {f.name} lỗi: {e}", flush=True)
+            if stale_new and state != "done":
+                f = None
+                state = "merging" if p.name in busy else "need_merge"
         elif n == 1:
             f = frags[0]
-            state = "done" if _norm(f) in done else "ready"
+            state = "done" if _is_done(f, done) else "ready"
         elif n >= 2:
             f = None
             state = "merging" if p.name in busy else "need_merge"
@@ -251,12 +297,13 @@ def scan(lib: Path | None = None, fresh: bool = False) -> dict:
             if len(vids) != 1:      # thư mục rỗng / nhiều file không rõ thứ tự → bỏ qua, không đoán
                 continue
             f = vids[0]
-            state = "done" if _norm(f) in done else "ready"
+            state = "done" if _is_done(f, done) else "ready"
         size = sum(x.stat().st_size for x in frags) if f is None else 0
         items.append(_item(p.name, title, f, state, series_id=sid, episodes=max(n, 1), folder=str(p),
                            fragments=n if info.get("merged_file") else 0,
                            size=size, mtime=p.stat().st_mtime, merge_error=errs.get(p.name, ""),
-                           in_hongguo=bool(hgi), has_poster=any((p / x).is_file() for x in POSTER_NAMES)))
+                           in_hongguo=bool(hgi), has_poster=any((p / x).is_file() for x in POSTER_NAMES),
+                           stale_new=stale_new))
     try:
         import core.film_db as film_db
         blocks = film_db.list_library_blocks()
@@ -358,7 +405,7 @@ def merge(names: list[str], force: bool = False) -> dict:
     queued = []
     with _merge_lock:
         for n in names or []:
-            folder = hg.safe_child(lib, str(n))
+            folder = folder_of(str(n))
             if not folder or not folder.is_dir() or n in _merge_q or n == _merge_cur:
                 continue
             _merge_q.append(str(n))
@@ -394,7 +441,7 @@ def _merge_worker() -> None:
                 return
             name = _merge_q.pop(0)
             _merge_cur = name
-        folder = hg.safe_child(lib_dir(), name)
+        folder = folder_of(name)
         t0 = time.time()
         _publish("disk_library.merge", {"name": name, "state": "start"})
         try:
@@ -433,7 +480,7 @@ def _jobs_using(folder: Path) -> list[str]:
     from core.instance import work_root_now
     import core.job_queue as jq
     wr = work_root_now(Path("work"))
-    key = _norm(folder)
+    keys = _keys(folder)
     out = []
     if not wr.is_dir():
         return out
@@ -446,8 +493,9 @@ def _jobs_using(folder: Path) -> list[str]:
         except (OSError, ValueError) as e:
             print(f"[disk_library] đọc {mf} lỗi: {e}", flush=True)
             continue
-        op = _norm((m.get("request") or {}).get("orig_path") or "")
-        if op and (op == key or op.startswith(key + os.sep)):
+        ops = _keys((m.get("request") or {}).get("orig_path") or "")
+        # F7: so cả đường thật (junction / ổ mạng) — xoá nhầm thư mục job đang đọc là mất dữ liệu
+        if any(op == k or op.startswith(k + os.sep) for op in ops for k in keys):
             try:
                 done = jq.is_wired_done(d)
             except Exception as e:  # noqa: BLE001
@@ -481,7 +529,7 @@ def delete(names: list[str]) -> dict:
         busy = set(_merge_q) | ({_merge_cur} if _merge_cur else set())
     for n in names or []:
         n = str(n)
-        p = hg.safe_child(lib, n)
+        p = folder_of(n)
         if not p or not p.exists():
             errors.append(f"{n}: không có trong thư viện")
             continue
@@ -518,7 +566,7 @@ def cleanup(names: list[str]) -> dict:
     lib = lib_dir()
     done, errors = {}, []
     for n in names or []:
-        p = hg.safe_child(lib, str(n))
+        p = folder_of(str(n))
         if not p or not p.is_dir():
             errors.append(f"{n}: không có trong thư viện")
             continue

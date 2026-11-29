@@ -193,3 +193,47 @@ def test_merge_refuses_broken_series_unless_forced(lib, monkeypatch):
     dl.merge(["BoB"], force=True)
     _wait_err(events)
     assert merged     # bỏ qua kiểm → vẫn gộp
+
+
+def test_f3_episode_downloaded_after_merge_needs_remerge(lib):
+    """F3: tải thêm tập SAU khi gộp → «cần gộp lại» (trước: có file gộp là «sẵn sàng»)."""
+    import os
+    import time
+    m = lib / "BoA" / "BoA (merged).mp4"
+    old = time.time() - 3600
+    os.utime(m, (old, old))
+    new_ep = lib / "BoA" / "S01E003.mp4"
+    new_ep.write_bytes(b"x")
+    by = {it["name"]: it for it in dl.scan()["items"]}
+    assert by["BoA"]["state"] == "need_merge" and by["BoA"]["stale_new"] >= 1
+
+
+def test_f4_film_outside_root_actions_find_folder(lib, tmp_path, monkeypatch):
+    """F4: phim Hongguo 2 lưu NGOÀI thư mục gốc — Dọn / Xoá / Poster tìm thấy thư mục."""
+    other = tmp_path / "Khac" / "BoX"
+    other.mkdir(parents=True)
+    (other / "poster.jpg").write_bytes(b"p" * 100)
+    (other / "a.mp4").write_bytes(b"x")
+    monkeypatch.setattr(dl, "_hg_library", lambda: ({"BoX": {"folder": str(other)}}, None, ""))
+    dl._HG_CACHE["at"] = 0.0
+    assert dl.folder_of("BoX") == other
+    assert dl.poster("BoX") == other / "poster.jpg"
+    r = dl.delete(["BoX"])
+    assert r["deleted"] == ["BoX"] and not other.exists()
+
+
+def test_f7_done_recognized_through_junction(lib, tmp_path, monkeypatch):
+    """F7: job ghi orig_path qua đường junction/symlink, thư viện quét theo đường thật → vẫn nhận «đã làm»."""
+    import json
+    import os
+    link = tmp_path / "LibLink"
+    try:
+        os.symlink(lib, link, target_is_directory=True)
+    except OSError:
+        pytest.skip("không tạo được symlink")
+    work = tmp_path / "work"
+    (work / "job2").mkdir(parents=True)
+    (work / "job2" / "manifest.json").write_text(
+        json.dumps({"request": {"orig_path": str(link / "BoC" / "001.mp4")}}), encoding="utf-8")
+    by = {it["name"]: it for it in dl.scan()["items"]}
+    assert by["BoC"]["state"] == "done"

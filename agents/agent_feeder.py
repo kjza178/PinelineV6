@@ -841,51 +841,43 @@ def _concat_videos_smart(inputs: list[Path], out_mp4: Path) -> dict:
             return (int(mm.get("width") or 0) == tw and int(mm.get("height") or 0) == th
                     and mm.get("vcodec") == "h264")
         all_copy = all(_copyable(i) for i in range(len(valid)))
-        for idx, src in enumerate(valid):
-            part_p = tmp_root / f"norm_{idx:04d}.mp4"
-            can_copy = all_copy and _copyable(idx)
-            if can_copy:
-                cmd = [
-                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                    "-i", str(src),
-                    "-c:v", "copy",
-                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
-                    "-movflags", "+faststart",
-                    str(part_p),
-                ]
-                mode_i = "copy"
-            else:
-                cmd = [
-                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                    "-i", str(src),
+
+        def _enc_cmd(src, part_p):
+            return ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
                     "-vf", vf, *vargs, "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
-                    "-movflags", "+faststart",
-                    str(part_p),
-                ]
-                mode_i = "reencode"
-            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
-            if r.returncode != 0 or not part_p.is_file() or part_p.stat().st_size < 1024:
-                # Copy fail (timebase/bitstream) → encode phần đó
-                if mode_i == "copy":
-                    cmd = [
-                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                        "-i", str(src),
-                        "-vf", vf, *vargs, "-pix_fmt", "yuv420p",
-                        "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
-                        "-movflags", "+faststart",
-                        str(part_p),
-                    ]
-                    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
-                    mode_i = "reencode_fallback"
-            if r.returncode != 0 or not part_p.is_file() or part_p.stat().st_size < 1024:
-                err = (r.stderr or r.stdout or "")[-300:]
-                return {"ok": False, "error": f"Lỗi chuẩn hoá {src.name}: {err or r.returncode}"}
-            if mode_i.startswith("reencode"):
-                reencoded += 1
-            else:
-                copied += 1
-            norm_parts.append(part_p)
+                    "-movflags", "+faststart", str(part_p)]
+
+        # F6 (2026-11-29): đang copy mà 1 phần copy LỖI → trước chỉ encode phần đó (phần khác vẫn copy) → đúng kiểu trộn
+        # encode + copy gây thời lượng ảo. Nay: copy lỗi → làm lại TẤT CẢ phần bằng encode.
+        for use_copy in ((True, False) if all_copy else (False,)):
+            norm_parts, reencoded, copied, copy_broke = [], 0, 0, False
+            for idx, src in enumerate(valid):
+                part_p = tmp_root / f"norm_{idx:04d}.mp4"
+                if use_copy:
+                    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+                           "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                           "-movflags", "+faststart", str(part_p)]
+                else:
+                    cmd = _enc_cmd(src, part_p)
+                r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                   creationflags=flags)
+                bad = r.returncode != 0 or not part_p.is_file() or part_p.stat().st_size < 1024
+                if bad and use_copy:
+                    print(f"[feeder] gộp: copy {src.name} lỗi ({(r.stderr or '')[-160:]}) → encode lại TẤT CẢ phần",
+                          flush=True)
+                    copy_broke = True
+                    break
+                if bad:
+                    err = (r.stderr or r.stdout or "")[-300:]
+                    return {"ok": False, "error": f"Lỗi chuẩn hoá {src.name}: {err or r.returncode}"}
+                if use_copy:
+                    copied += 1
+                else:
+                    reencoded += 1
+                norm_parts.append(part_p)
+            if not copy_broke:
+                break
 
         list_txt = tmp_root / "list_mp4.txt"
         with list_txt.open("w", encoding="utf-8") as f:

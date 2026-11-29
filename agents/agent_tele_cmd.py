@@ -2165,6 +2165,12 @@ def _apply_instance(argv: list[str]) -> str | None:
     if name:
         from core.instance import load as _load_instance
         _load_instance(name).apply_env()
+        # F2 (2026-11-29): hongguo_bridge đã import TRƯỚC apply_env → đổi đường hàng gộp / cache sang instance này
+        try:
+            from agents import hongguo_bridge as _hgb
+            _hgb.rebind_instance_paths()
+        except Exception as e:  # noqa: BLE001
+            print(f"[sidecar] đổi đường hàng gộp Hongguo theo instance lỗi: {e}", flush=True)
     BASE = _server_base()
     CTRL_PORT = _sidecar_port()
     return name or os.getenv("PINELINE_INSTANCE")

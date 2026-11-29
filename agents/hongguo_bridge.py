@@ -122,7 +122,15 @@ del _g
 # review1 (V6): parents[2] của agents/hongguo_bridge.py là GỐC Ổ (Z:/) → Z:/work/logs — V2/V4 (file ở gốc cây,
 # parent.parent) cũng tính ra đúng chỗ đó → V6 đọc/ghi CHUNG hàng gộp với V2 production.
 # Có WORK_DIR (instance V6 đặt qua core.instance.apply_env) → state nằm trong work của instance.
-_HG_WORK = Path(os.environ["WORK_DIR"]) if os.environ.get("WORK_DIR") else Path(__file__).resolve().parents[2] / "work"
+def _hg_work_now() -> Path:
+    """F2 (2026-11-29): work của instance LÚC GỌI. Không có env → work của CÂY NÀY (parents[1]/work) — trước mặc định
+    parents[2]/work = gốc ổ (Z:/work) = hàng gộp của V2 production."""
+    if os.environ.get("WORK_DIR") or os.environ.get("PINELINE_WORK_ROOT"):
+        return Path(os.environ.get("WORK_DIR") or os.environ["PINELINE_WORK_ROOT"])
+    return Path(__file__).resolve().parents[1] / "work"
+
+
+_HG_WORK = _hg_work_now()
 _MERGE_STATE_PATH = _HG_WORK / "logs" / "hg_merge_state.json"
 
 
@@ -163,6 +171,32 @@ def _load_merge_state() -> None:
 
 if _fresh_process:
     _load_merge_state()
+
+
+def rebind_instance_paths() -> bool:
+    """F2: sidecar import module này TRƯỚC core.instance.apply_env → đường state/cache tính theo env lúc import (sai
+    instance). Gọi lại sau apply_env: đổi sang work của instance, nạp lại hàng gộp của instance đó (khi chưa chạy gì).
+    Trả True nếu đã đổi."""
+    global _HG_WORK, _MERGE_STATE_PATH, _TITLE_CACHE_PATH
+    new = _hg_work_now()
+    if new == _HG_WORK:
+        return False
+    with _merge_lock:
+        busy = _merge_cur is not None
+    if busy:
+        print(f"[hg-merge] đang gộp — không đổi thư mục state sang {new}", flush=True)
+        return False
+    print(f"[hg-merge] thư mục state theo instance: {_HG_WORK} → {new}", flush=True)
+    _HG_WORK = new
+    _MERGE_STATE_PATH = new / "logs" / "hg_merge_state.json"
+    _TITLE_CACHE_PATH = new / "hg_title_cache.json"
+    with _merge_lock:
+        _merge_q.clear()
+        _merge_hist.clear()
+        _merge_done.clear()
+        _merge_batch.clear()
+    _load_merge_state()
+    return True
 
 
 def _set_phase(name: str | None, phase: str = "", pct: float | None = None) -> None:
@@ -2272,7 +2306,57 @@ def normalize_merged_file(
         return {"ok": False, "error": str(e)}
 
 
+import contextlib as _ctxlib
+
+
+class _FFTimeout:
+    returncode = -9
+    stdout = ""
+
+    def __init__(self, sec: float):
+        self.stderr = f"ffmpeg quá {sec:.0f}s (HG_MERGE_TIMEOUT_SEC) — đã dừng"
+
+
+def _run_ff(cmd: list[str]):
+    """F9 (2026-11-29): ffmpeg gộp tập có giới hạn thời gian (file hỏng / ổ mạng treo → trước treo hàng gộp mãi).
+    Quá hạn → trả kết quả lỗi (returncode -9), tiến trình ffmpeg bị kill."""
+    try:
+        sec = float(os.environ.get("HG_MERGE_TIMEOUT_SEC") or 6 * 3600)
+    except ValueError:
+        sec = 6 * 3600.0
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=sec)
+    except subprocess.TimeoutExpired:
+        print(f"[hg-merge] ffmpeg quá {sec:.0f}s — dừng: {' '.join(map(str, cmd[:8]))}…", flush=True)
+        return _FFTimeout(sec)
+
+
+@_ctxlib.contextmanager
+def _folder_merge_lock(folder: Path):
+    """F5 (2026-11-29): khoá liên tiến trình theo THƯ MỤC bộ phim — hàng gộp V6 (services.disk_library, server) và
+    hàng gộp cũ (/api/hg/merge, có thể ở sidecar) trước có thể gộp cùng 1 bộ một lúc (ghi chồng file gộp).
+    yield True = giữ khoá; False = nơi khác đang gộp bộ này."""
+    from core.fileio import file_lock
+    cm = file_lock(Path(folder) / ".pineline_merge", timeout=0.5)
+    try:
+        cm.__enter__()
+    except TimeoutError:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        cm.__exit__(None, None, None)
+
+
 def merge_series_copy(folder: Path, on_pct: Callable[[float], None] | None = None) -> dict[str, Any]:
+    with _folder_merge_lock(folder) as got:
+        if not got:
+            return {"ok": False, "error": "bộ này đang được gộp ở nơi khác (hàng gộp khác) — đợi xong"}
+        return _merge_series_copy(folder, on_pct)
+
+
+def _merge_series_copy(folder: Path, on_pct: Callable[[float], None] | None = None) -> dict[str, Any]:
     """Gộp các tập mảnh (cùng độ phân giải) thành 1 file, giữ nguyên bitstream (ffmpeg concat -c copy).
     Thay cho Hongguo 1 gộp hộ (/dl/library/merge). Tập lệch độ phân giải → merge_series_normalized."""
     folder = Path(folder)
@@ -2292,7 +2376,7 @@ def merge_series_copy(folder: Path, on_pct: Callable[[float], None] | None = Non
             on_pct(5.0)
         cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(list_txt),
                "-c", "copy", "-f", "mp4", "-movflags", "+faststart", str(partial)]
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        r = _run_ff(cmd)
         if r.returncode != 0 or not partial.exists():
             return {"ok": False, "error": f"concat: {(r.stderr or r.stdout or '')[-300:] or r.returncode}"}
         if out_path.exists():
@@ -2306,6 +2390,17 @@ def merge_series_copy(folder: Path, on_pct: Callable[[float], None] | None = Non
 
 
 def merge_series_normalized(
+    folder: Path,
+    on_pct: Callable[[float], None] | None = None,
+    target_wh: tuple[int, int] | None = None,
+) -> dict[str, Any]:
+    with _folder_merge_lock(folder) as got:      # F5: như merge_series_copy
+        if not got:
+            return {"ok": False, "error": "bộ này đang được gộp ở nơi khác (hàng gộp khác) — đợi xong"}
+        return _merge_series_normalized(folder, on_pct, target_wh)
+
+
+def _merge_series_normalized(
     folder: Path,
     on_pct: Callable[[float], None] | None = None,
     target_wh: tuple[int, int] | None = None,
@@ -2354,8 +2449,7 @@ def merge_series_normalized(
                 "-movflags", "+faststart",
                 str(part),
             ]
-            r = subprocess.run(cmd, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace")
+            r = _run_ff(cmd)
             if r.returncode != 0 or not part.exists():
                 # NVENC đôi khi -22 trên input lệch → thử libx264 1 lần
                 vsoft = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
@@ -2367,8 +2461,7 @@ def merge_series_normalized(
                     "-movflags", "+faststart",
                     str(part),
                 ]
-                r2 = subprocess.run(cmd2, capture_output=True, text=True,
-                                    encoding="utf-8", errors="replace")
+                r2 = _run_ff(cmd2)
                 if r2.returncode != 0 or not part.exists():
                     skipped_bad.append(ep.name)
                     if on_pct:
@@ -2400,8 +2493,7 @@ def merge_series_normalized(
             "-c", "copy", "-f", "mp4", "-movflags", "+faststart",
             str(partial),
         ]
-        r = subprocess.run(cmd, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace")
+        r = _run_ff(cmd)
         if r.returncode != 0 or not partial.exists():
             err = (r.stderr or r.stdout or "")[-300:]
             return {"ok": False, "error": f"concat: {err or r.returncode}"}

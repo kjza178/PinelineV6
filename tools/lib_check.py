@@ -94,6 +94,12 @@ def resolve_title_vi(name: str, title_vi: str = "") -> str:
 def find_source_video(name: str) -> Path | None:
     """Tìm file video nguồn cho thư mục season trong D:\\Lib."""
     folder = lib_root() / name
+    if not folder.is_dir() and not os.getenv("LIB_ROOT"):
+        try:        # F4 (2026-11-29): phim lưu ngoài thư mục gốc (Hongguo 2 báo chỗ khác)
+            from services.disk_library import folder_of
+            folder = folder_of(name) or folder
+        except Exception as e:  # noqa: BLE001
+            print(f"[lib_check] tìm thư mục {name} lỗi: {e}", flush=True)
     if not folder.is_dir():
         return None
     # 1. Tìm file merged trước

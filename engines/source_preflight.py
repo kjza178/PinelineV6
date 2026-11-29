@@ -498,8 +498,14 @@ class _Lock:
                     if _lock_owner_dead(self.p) or time.time() - self.p.stat().st_mtime > 4 * 3600:
                         self.p.unlink()
                         continue
-                except OSError:
-                    continue
+                except FileNotFoundError:
+                    continue                      # khoá vừa được nhả → thử tạo lại ngay
+                except OSError as e:
+                    # F9 (2026-11-29): xoá khoá mồ côi lỗi (Windows: file đang bị mở) → trước `continue` ngay = quay vòng
+                    # 100% CPU tới khi xoá được. Nay nghỉ như lúc khoá bận + log 1 lần.
+                    if not getattr(self, "_warned", False):
+                        print(f"[preflight] không xoá được khoá mồ côi {self.p}: {e} — đợi", flush=True)
+                        self._warned = True
                 if time.time() - t0 > self.wait:
                     raise TimeoutError(f"preflight lock bận: {self.p}")
                 time.sleep(1.0)

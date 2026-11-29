@@ -11,7 +11,8 @@ def _setup(tmp_path, monkeypatch, data):
     monkeypatch.setattr(config, "_cfg_file", f)
     monkeypatch.setattr(config, "ROOT", tmp_path)
     for k in ("SIMPLE_MODEL", "X", config.FROM_FILE_ENV, config.FORCED_ENV):
-        monkeypatch.delenv(k, raising=False)
+        monkeypatch.setenv(k, "x")      # ghi nhận giá trị gốc (kể cả «không có») → trả lại sau test, inject_env không rò
+        monkeypatch.delenv(k)
     config._load_cfg(force=True)
     return f
 
