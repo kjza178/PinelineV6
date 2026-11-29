@@ -1,6 +1,11 @@
 # CHANGELOG — V6
 
 ## 2026-11-29
+- **Giới hạn riêng từng nhà cung cấp AI** (dịch vụ trung gian giới hạn in/out, vd Keyora/DS-flash: lô 100 ổn, 150+ cụt):
+  Cài đặt → AI → «Lô tối đa (câu)» (`<ENV>_LOT_MAX`) và «Trần input (token)» (`<ENV>_MAX_INPUT_TOKENS`, phim dài tự chia
+  chương cho vừa); có ở bảng Nâng cao (mọi nhà) và trang nhà cung cấp tùy chỉnh. Không ghi cứng theo tên model, không
+  tách pipeline (cùng stage_review). Lô bị CỤT (JSON dở) chia đôi chạy lại ngay (tối đa 2 lần) thay vì đợi lượt thử lại
+  cuối. Cỡ lô mặc định vẫn ≤ (trần output − 600) ÷ `SIMPLE_OUT_TOKENS_PER_LINE` (90) → trần 8192 ≈ 84 câu/lô.
 - **Bỏ hẳn phần 9router còn sót:** cấu hình mẫu không còn đặt model mặc định `ollama/…-cloud` (máy mới dùng mẫu sẽ bị
   chặn model) → `local`; trang cài đặt cũ mặc định Trợ lý `local`; bỏ khoá `CLOUD_LLM_*`, hàm
   `machine.cloud_llm_base_url`, hướng dẫn 9router trong `docs/SETUP_MAY_MOI.md`. Giữ bước chặn: cấu hình cũ còn model

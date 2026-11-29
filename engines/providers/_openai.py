@@ -76,6 +76,27 @@ class Provider:
             v = self.default_concurrency
         return max(1, min(v, 512))
 
+    def _opt_int(self, suffix: str, lo: int, hi: int) -> int:
+        """Cài đặt số tuỳ chọn <ENV>_<suffix>; trống / sai → 0 (= không giới hạn riêng)."""
+        raw = _cfg(f"{self.env_prefix()}_{suffix}")
+        if not raw:
+            return 0
+        try:
+            return max(lo, min(int(float(raw)), hi))
+        except ValueError:
+            print(f"[{self.name}] {self.env_prefix()}_{suffix}={raw!r} không phải số — bỏ qua", flush=True)
+            return 0
+
+    def lot_max(self) -> int:
+        """2026-11-29: «Lô tối đa (câu)» riêng nhà cung cấp (<ENV>_LOT_MAX) — vd dịch vụ trung gian giới hạn output
+        (Keyora/DS-flash: lô 100 ổn, 150+ cụt). 0 = không giới hạn riêng (chỉ theo trần output)."""
+        return self._opt_int("LOT_MAX", 4, 2000)
+
+    def in_cap(self) -> int:
+        """2026-11-29: «Trần input (token)» (<ENV>_MAX_INPUT_TOKENS) — dịch vụ giới hạn độ dài prompt: phần «cả phim»
+        tự chia chương cho vừa. 0 = không giới hạn riêng (theo SIMPLE_FULL_MAX_TOKENS)."""
+        return self._opt_int("MAX_INPUT_TOKENS", 2000, 2_000_000)
+
     def out_cap(self) -> int:
         """Trần max_tokens output: <TÊN>_MAX_TOKENS trong cấu hình (vd DEEPSEEK_MAX_TOKENS=16384), mặc định
         max_tokens_cap. Gửi quá trần model hỗ trợ → nhà cung cấp trả 400, nên chỉ nâng khi model cho phép."""

@@ -270,6 +270,32 @@ def lot_max() -> int:
     return _int("SIMPLE_LOT_MAX", 200, 4, 2000)
 
 
+def _provider_of(model: str | None):
+    try:
+        from engines import providers
+        hit = providers.resolve(model or "")
+        return hit[0] if hit else None
+    except Exception as e:  # noqa: BLE001
+        print(f"[simple] đọc nhà cung cấp của {model!r} lỗi: {e}", flush=True)
+        return None
+
+
+def lot_max_for(model: str | None) -> int:
+    """Trần cỡ lô cho model: min(SIMPLE_LOT_MAX, «Lô tối đa» riêng của nhà cung cấp nếu đặt)."""
+    p = _provider_of(model)
+    own = p.lot_max() if p is not None else 0
+    return min(lot_max(), own) if own else lot_max()
+
+
+def full_max_tokens_for(model: str | None) -> int:
+    """Trần phần «cả phim» cho model: min(SIMPLE_FULL_MAX_TOKENS, «Trần input» của nhà cung cấp − chỗ cho system + lô)."""
+    p = _provider_of(model)
+    own = p.in_cap() if p is not None else 0
+    if not own:
+        return full_max_tokens()
+    return max(2000, min(full_max_tokens(), own - 6000))
+
+
 def repair_rounds() -> int:
     return _int("SIMPLE_REPAIR_ROUNDS", 2, 0, 2)
 

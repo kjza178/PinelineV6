@@ -451,6 +451,12 @@ def apply_result(store: ScriptStore, rows: list[dict], job: dict, res: dict[int,
     return n_ok
 
 
+def _is_truncated(e: BaseException) -> bool:
+    """Phản hồi bị cắt cụt (model hết trần output giữa chừng) — không phải JSON sai kiểu khác."""
+    low = str(e).lower()
+    return isinstance(e, BadOutput) and ("cụt" in low or "fence mở" in low)
+
+
 def run(store: ScriptStore, pv: PlanView, *, model: str | None, stop_check=None, progress=None,
         rereview: bool = False, pair_sink: list | None = None, batch: int | None = None,
         film="auto") -> dict:
@@ -492,6 +498,22 @@ def run(store: ScriptStore, pv: PlanView, *, model: str | None, stop_check=None,
         except Exception as e:  # noqa: BLE001
             if "stopped by user" in str(e).lower():
                 raise
+            # 2026-11-29: lô bị CỤT (vượt trần output của dịch vụ — JSON dở / fence mở) → chia đôi chạy lại NGAY
+            # (trước: đợi lượt thử lại cuối, tuần tự). Tối đa 2 lần chia (lô ¼) để không lặp vô hạn.
+            if _is_truncated(e) and len(job["pos"]) >= 8 and job.get("split", 0) < 2:
+                half = (len(job["pos"]) + 1) // 2
+                subs = _fc.make_jobs(rows, list(job["pos"]), half, ctx, film)
+                print(f"[simple-review] lô {job['k']} ({len(job['pos'])} câu) bị cụt — chia {len(subs)} lô ≤{half}",
+                      flush=True)
+                tot = 0
+                for sj in subs:
+                    sj["split"] = job.get("split", 0) + 1
+                    sj["k"] = f"{job['k']}.{sj['k']}"
+                    n_sub = _do(sj, step)
+                    if n_sub < 0:
+                        return -1
+                    tot += n_sub
+                return tot
             with lock:
                 for r in lot:
                     store.note(step, r.get("i"), f"lô lỗi: {str(e)[:160]}")

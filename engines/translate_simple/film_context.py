@@ -219,7 +219,7 @@ def for_stage(rows: list[dict], pv: PlanView, model: str | None, *, label: str =
     """FilmContext (1 chương = cả phim, hoặc nhiều chương với phim dài) — None = chế độ window như cũ."""
     if not wanted(model):
         return None
-    cap = cfg.full_max_tokens()
+    cap = cfg.full_max_tokens_for(model)          # 2026-11-29: «Trần input» riêng nhà cung cấp
     fc = build(rows, pv)
     if fc.est_tokens <= cap:
         print(f"{label} ngữ cảnh cả phim: {fc.n_lines} câu · ~{fc.est_tokens} token · {fc.digest}", flush=True)
@@ -252,6 +252,7 @@ def lot_size(model: str | None, film: FilmContext | None, n_todo: int = 0) -> in
     """Cỡ lô ở chế độ full / chương — mục tiêu: mọi lô chạy trong MỘT đợt song song.
       ép SIMPLE_FULL_BATCH  → dùng giá trị đó
       tự tính (mặc định)    → ceil(số câu cần làm ÷ số request song song), kẹp [SIMPLE_LOT_MIN, SIMPLE_LOT_MAX]
+      «Lô tối đa» của nhà cung cấp (<ENV>_LOT_MAX, Cài đặt → AI) → trần cứng (kể cả khi ép SIMPLE_FULL_BATCH)
     Luôn ≤ trần output của model (≈ SIMPLE_OUT_TOKENS_PER_LINE token / câu + 600 dự phòng) — lô quá to bị cắt cụt.
     Chế độ window (film=None) → SIMPLE_BATCH như cũ."""
     if film is None:
@@ -263,5 +264,6 @@ def lot_size(model: str | None, film: FilmContext | None, n_todo: int = 0) -> in
         want = forced
     else:
         w = max(1, cfg.workers_for(model))
-        want = max(cfg.lot_min(), min(cfg.lot_max(), math.ceil(max(1, n_todo) / w)))
-    return max(4, min(want, fit))
+        lmax = cfg.lot_max_for(model)                  # 2026-11-29: «Lô tối đa» riêng nhà cung cấp
+        want = max(min(cfg.lot_min(), lmax), min(lmax, math.ceil(max(1, n_todo) / w)))
+    return max(4, min(want, fit, cfg.lot_max_for(model)))

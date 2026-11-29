@@ -1247,7 +1247,9 @@ function aiProviderRow(p) {
     + `${p.has_key ? '<label class="row small"><input type="checkbox" class="ai-clear"> Xoá key</label>' : ""}</td>`
     + `<td><input class="ai-base" value="${esc(p.base_url)}" placeholder="${esc(p.default_base)}" spellcheck="false">`
     + `<label class="row small" title="max_tokens tối đa mỗi lần gọi (${esc(p.max_tokens_key)}). Lô dịch tự thu nhỏ cho vừa (~90 token/câu). Chỉ nâng khi model hỗ trợ — quá trần model, nhà cung cấp trả lỗi 400.">Trần output <input class="ai-maxtok" inputmode="numeric" size="7" value="${esc(p.max_tokens)}" placeholder="${esc(p.max_tokens_default)}"> token</label>`
-    + `<label class="row small" title="Số lô dịch gửi CÙNG LÚC (${esc(p.concurrency_key)}). Cỡ lô tự tính = số câu ÷ số này (40–200 câu, không vượt trần output) để cả phim xong trong ~1 đợt.">Song song <input class="ai-conc" inputmode="numeric" size="4" value="${esc(p.concurrency)}" placeholder="${esc(p.concurrency_default)}"> request</label></td>`
+    + `<label class="row small" title="Số lô dịch gửi CÙNG LÚC (${esc(p.concurrency_key)}). Cỡ lô tự tính = số câu ÷ số này (40–200 câu, không vượt trần output) để cả phim xong trong ~1 đợt.">Song song <input class="ai-conc" inputmode="numeric" size="4" value="${esc(p.concurrency)}" placeholder="${esc(p.concurrency_default)}"> request</label>`
+    + `<label class="row small" title="Số câu TỐI ĐA mỗi lô (${esc(p.lot_max_key)}) — cho dịch vụ giới hạn output (lô to bị cụt). Trống = tự tính theo trần output.">Lô tối đa <input class="ai-lotmax" inputmode="numeric" size="5" value="${esc(p.lot_max ?? "")}" placeholder="tự"> câu</label>`
+    + `<label class="row small" title="Độ dài prompt TỐI ĐA dịch vụ nhận (${esc(p.in_cap_key)}) — phim dài tự chia chương cho vừa. Trống = không giới hạn riêng.">Trần input <input class="ai-incap" inputmode="numeric" size="7" value="${esc(p.in_cap ?? "")}" placeholder="—"> token</label></td>`
     + `<td><button type="button" class="btn sm" data-ai="models" title="Hỏi ${esc(p.label)} (GET /models) các model key này dùng được — cũng là cách kiểm tra key">Lấy danh sách model</button>`
     + `<div class="small ai-res ${p.models.length ? "mut" : ""}">${p.models.length ? `${p.models.length} model đã lấy` : ""}</div></td></tr>`;
 }
@@ -1294,6 +1296,10 @@ function aiCollect() {
     if (base !== p.base_url) pc.base_url = base;
     const mt = tr.querySelector(".ai-maxtok")?.value.trim() ?? "";
     if (mt !== String(p.max_tokens)) pc.max_tokens = mt;
+    for (const [cls, fld] of [[".ai-lotmax", "lot_max"], [".ai-incap", "in_cap"]]) {
+      const v = tr.querySelector(cls)?.value.trim() ?? "";
+      if (v !== String(p[fld] ?? "")) pc[fld] = v;
+    }
     const cc = tr.querySelector(".ai-conc")?.value.trim() ?? "";
     if (cc !== String(p.concurrency)) pc.concurrency = cc;
     if (Object.keys(pc).length) providers[p.name] = pc;
@@ -1468,6 +1474,9 @@ function paintAISimple() {
           <div class="ctl"><input id="prov-base" spellcheck="false" value="${esc(pr?.base_url || "")}"></div></div>
         <div class="field"><div class="lbl"><b>Model dùng để dịch</b><span>${ms.length ? `${ms.length} model lấy từ dịch vụ — gõ để tìm.` : "Bấm «Kiểm tra» để lấy danh sách, hoặc gõ tên model."} Dạng <code>${esc(p.id)}/tên-model</code>.</span></div>
           <div class="ctl"><input id="prov-model" list="dl-cmodels" spellcheck="false" value="${esc(curM)}" placeholder="${esc(p.id)}/…"><datalist id="dl-cmodels">${ms.map((m) => `<option value="${esc(m)}">`).join("")}</datalist></div></div>
+        <div class="field"><div class="lbl"><b>Giới hạn của dịch vụ</b><span>Dịch vụ trung gian hay giới hạn độ dài. Lô bị cụt → giảm «Lô tối đa». Trống = tự tính.</span></div>
+          <div class="ctl"><div class="row-ctl"><label class="inline">Lô tối đa <input id="prov-lotmax" inputmode="numeric" size="5" value="${esc(pr?.lot_max ?? "")}" placeholder="tự"> câu</label>
+          <label class="inline">Trần input <input id="prov-incap" inputmode="numeric" size="7" value="${esc(pr?.in_cap ?? "")}" placeholder="—"> token</label></div></div></div>
         <div class="actions"><span class="grow"></span><button type="button" class="btn sm danger" id="prov-del">Xoá nhà cung cấp này</button></div>`;
     }
   } else if (p.id === "aurora") {
@@ -1596,6 +1605,10 @@ async function provSaveKey() {
   if (speed && pr && String(pr.concurrency) !== speed) pc.concurrency = speed;
   const base = $("#prov-base")?.value.trim();
   if (pr?.custom && base && base !== pr.base_url) pc.base_url = base;
+  for (const [id, fld] of [["#prov-lotmax", "lot_max"], ["#prov-incap", "in_cap"]]) {
+    const el = $(id);
+    if (el && el.value.trim() !== String(pr?.[fld] ?? "")) pc[fld] = el.value.trim();
+  }
   if (Object.keys(pc).length) ai = await api("POST", "/api/v6/ai", { providers: { [aiPick]: pc } });
 }
 async function provTest(btn) {
