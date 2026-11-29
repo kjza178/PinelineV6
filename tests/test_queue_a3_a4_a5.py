@@ -89,3 +89,38 @@ def test_a5_stop_parent_stops_parts_and_rerun_clears(tmp_path):
     assert st == "pending"                                    # về Chờ, không failed / running
     server._clear_stop("par")                                 # chạy lại job cha
     assert not server._check_stopped("par_p01") and not server._check_stopped("par_p02")
+
+
+def test_a7_waits_for_background_merge(tmp_path, monkeypatch):
+    import threading
+    import time
+    wd = _job(tmp_path, "par7")
+    with server._SPLIT_MERGE_LOCK:
+        server._SPLIT_MERGE_QUEUED.add("par7")
+
+    def _finish():
+        time.sleep(0.3)
+        with server._SPLIT_MERGE_LOCK:
+            server._SPLIT_MERGE_QUEUED.discard("par7")
+    threading.Thread(target=_finish).start()
+    t0 = time.time()
+    assert server._wait_split_merge("par7", wd, poll=0.05)
+    assert time.time() - t0 >= 0.25
+    assert not server._wait_split_merge("par7", wd, poll=0.05)     # không ghép → không đợi
+
+
+def test_a8_run_job_already_in_paused_queue_resumes(tmp_path, monkeypatch):
+    _job(tmp_path, "job-a8")
+    q = server.job_queue
+    monkeypatch.setattr(q, "_ensure_worker_unlocked", lambda: None)
+    monkeypatch.setattr(q, "_save", lambda: None)
+    with q._lock:
+        q._q[:] = ["job-a8"]
+        q._paused = {"reason": "3 job lỗi liên tiếp", "ts": 0}
+    try:
+        r = server.api_queue_jobs_add(server.JobQueueReq(job_ids=["job-a8"], skip_done=False))
+        assert r.get("resumed_from_pause") is True and q._paused is None
+    finally:
+        with q._lock:
+            q._q[:] = []
+            q._paused = None

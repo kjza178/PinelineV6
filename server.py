@@ -289,6 +289,25 @@ def _queue_split_parent_merge_if_ready(parent_id: str, *, reason: str = "") -> d
     return {"queued": True, "n_parts": len(sub_ids)}
 
 
+_SPLIT_MERGE_WAIT_SEC = float(os.environ.get("SPLIT_MERGE_WAIT_SEC", "10800") or 10800)
+
+
+def _wait_split_merge(job_id: str, work_dir: Path, poll: float = 5.0) -> bool:
+    """A7: đợi bước ghép Full nền của job cha (nếu đang chạy). True = đã phải đợi. Dừng job → thôi đợi."""
+    def _merging() -> bool:
+        with _SPLIT_MERGE_LOCK:
+            return job_id in _SPLIT_MERGE_QUEUED or job_id in _AUTO_SPLIT_ACTIVE
+    if not _merging():
+        return False
+    t0 = time.time()
+    print(f"[auto-split] {job_id}: đang ghép bản Full nền — đợi xong rồi mới báo kết quả", flush=True)
+    while _merging() and not _check_stopped(job_id) and time.time() - t0 < _SPLIT_MERGE_WAIT_SEC:
+        time.sleep(poll)
+    if _merging():
+        print(f"[auto-split] {job_id}: thôi đợi ghép Full sau {time.time() - t0:.0f}s", flush=True)
+    return True
+
+
 def _notify_parent_after_part_done(part_job_id: str) -> None:
     """Part mux xong → nếu mọi part xong thì xếp merge về job gốc."""
     parent = _split_parent_id(part_job_id)
@@ -3406,7 +3425,9 @@ def api_queue_jobs_add(req: JobQueueReq):
             opts_for=lambda jid: job_opts.for_job(WORK_ROOT / jid, explicit, batch=batch, fill_voice=False))
         # 2026-11-21: hàng chờ đang TẠM DỪNG (nhiều job lỗi liên tiếp, giữ qua restart) → job vào hàng nhưng không
         # chạy. Người dùng bấm Chạy = đã xem → gỡ tạm dừng và chạy.
-        if isinstance(r, dict) and r.get("paused") and r.get("queued"):
+        # A8 (2026-11-29): job ĐÃ nằm trong hàng (queued rỗng) cũng phải gỡ tạm dừng — trước chỉ gỡ khi thêm job mới.
+        if isinstance(r, dict) and r.get("paused") and (
+                r.get("queued") or any(j in (r.get("queue") or []) for j in ids)):
             rr = job_queue.queue_resume()
             r = {**r, **rr, "resumed_from_pause": True}
         return r
@@ -3428,6 +3449,8 @@ def api_queue_jobs_add_group(req: JobQueueGroupReq):
             opts_for=lambda jid: job_opts.for_job(WORK_ROOT / jid, explicit, batch=batch, fill_voice=False))
         if not r.get("ok") and r.get("error"):
             return JSONResponse(r, status_code=400)
+        if r.get("paused") and (r.get("queue") or r.get("queued")):     # A8: bấm Chạy cả nhóm = gỡ tạm dừng
+            r = {**r, **job_queue.queue_resume(), "resumed_from_pause": True}
         return r
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"error": str(e)}, status_code=400)
@@ -5161,6 +5184,9 @@ def _queue_run_one(job_id: str, opts: dict) -> tuple[str, str]:
             return _ended("stopped", "đã dừng")
         if error:
             return _failed(f"pipeline lỗi: {error[0]}")
+        # A7 (2026-11-29): job cha đủ part mà bước ghép Full đang chạy NỀN (_SPLIT_MERGE_QUEUED / auto-split) → đợi ghép
+        # xong rồi mới kết luận. Trước: báo «mọi part đã xong nhưng ghép bản Full lỗi» giả trong lúc đang ghép.
+        _wait_split_merge(job_id, work_dir)
         # Parent sau auto-split+merge: merge đánh done đủ stage → is_wired_done.
         # Nếu chỉ mux/output xong (bản cũ) thì heal các stage còn thiếu rồi coi là done.
         if not job_queue.is_wired_done(work_dir):

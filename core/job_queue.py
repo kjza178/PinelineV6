@@ -493,13 +493,25 @@ def _save() -> bool:
 
 
 def _load() -> None:
+    """Nạp hàng chờ từ <WORK_ROOT>/_job_queue.json.
+    A9 (2026-11-29): file KHÔNG có ở work root này → hàng chờ RỖNG. Trước: return giữ nguyên hàng đã nạp lúc import từ
+    ./work (cây/instance khác) → server instance mới chạy job của cây khác."""
     global _q, _opts, _opts_by_job, _current, _paused
     p = _persist_path()
     if not p.is_file():
+        with _lock:
+            if _q or _paused:
+                print(f"[queue] {p} chưa có — bỏ hàng chờ đã nạp từ nơi khác ({len(_q)} job)", flush=True)
+            _q = []
+            _opts = {}
+            _opts_by_job = {}
+            _current = None
+            _paused = None
         return
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
+    except Exception as e:  # noqa: BLE001
+        print(f"[queue] đọc {p} lỗi: {e} — giữ hàng chờ hiện tại", flush=True)
         return
     with _lock:
         _q = [str(x) for x in (data.get("queue") or []) if str(x).strip()]
@@ -1096,4 +1108,9 @@ def _worker_loop_inner() -> None:
 # Load persist khi import (server có thể set WORK_ROOT trước — xem Task 2).
 # Dưới pytest không nạp hàng chờ thật: worker test sẽ chạy job thật song song server.
 if "pytest" not in sys.modules:
+    try:       # A9: work root của instance (env) thay vì ./work tương đối theo thư mục đang đứng
+        from core.instance import work_root_now as _wrn
+        WORK_ROOT = Path(_wrn(WORK_ROOT))
+    except Exception as _e:  # noqa: BLE001
+        print(f"[queue] không đọc được work root instance: {_e} — dùng {WORK_ROOT}", flush=True)
     _load()
