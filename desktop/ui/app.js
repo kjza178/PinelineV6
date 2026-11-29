@@ -1474,8 +1474,9 @@ function paintAISimple() {
           <div class="ctl"><input id="prov-base" spellcheck="false" value="${esc(pr?.base_url || "")}"></div></div>
         <div class="field"><div class="lbl"><b>Model dùng để dịch</b><span>${ms.length ? `${ms.length} model lấy từ dịch vụ — gõ để tìm.` : "Bấm «Kiểm tra» để lấy danh sách, hoặc gõ tên model."} Dạng <code>${esc(p.id)}/tên-model</code>.</span></div>
           <div class="ctl"><input id="prov-model" list="dl-cmodels" spellcheck="false" value="${esc(curM)}" placeholder="${esc(p.id)}/…"><datalist id="dl-cmodels">${ms.map((m) => `<option value="${esc(m)}">`).join("")}</datalist></div></div>
-        <div class="field"><div class="lbl"><b>Giới hạn của dịch vụ</b><span>Dịch vụ trung gian hay giới hạn độ dài. Lô bị cụt → giảm «Lô tối đa». Trống = tự tính.</span></div>
-          <div class="ctl"><div class="row-ctl"><label class="inline">Lô tối đa <input id="prov-lotmax" inputmode="numeric" size="5" value="${esc(pr?.lot_max ?? "")}" placeholder="tự"> câu</label>
+        <div class="field"><div class="lbl"><b>Giới hạn của dịch vụ</b><span>Trần output mặc định 8192 do Pineline đặt — dịch vụ cho nhiều hơn thì nâng (lô tự to theo). Lô bị cụt → giảm «Lô tối đa». Trống = mặc định.</span></div>
+          <div class="ctl"><div class="row-ctl"><label class="inline" title="max_tokens gửi mỗi lần gọi (${esc(pr?.max_tokens_key || "")}). Mặc định 8192 là trần do Pineline đặt, KHÔNG phải của dịch vụ — dịch vụ cho nhiều hơn (vd 16384) thì nâng lên, lô tự to theo.">Trần output <input id="prov-maxtok" inputmode="numeric" size="6" value="${esc(pr?.max_tokens ?? "")}" placeholder="8192"> token</label>
+          <label class="inline">Lô tối đa <input id="prov-lotmax" inputmode="numeric" size="5" value="${esc(pr?.lot_max ?? "")}" placeholder="tự"> câu</label>
           <label class="inline">Trần input <input id="prov-incap" inputmode="numeric" size="7" value="${esc(pr?.in_cap ?? "")}" placeholder="—"> token</label></div></div></div>
         <div class="actions"><span class="grow"></span><button type="button" class="btn sm danger" id="prov-del">Xoá nhà cung cấp này</button></div>`;
     }
@@ -1605,7 +1606,7 @@ async function provSaveKey() {
   if (speed && pr && String(pr.concurrency) !== speed) pc.concurrency = speed;
   const base = $("#prov-base")?.value.trim();
   if (pr?.custom && base && base !== pr.base_url) pc.base_url = base;
-  for (const [id, fld] of [["#prov-lotmax", "lot_max"], ["#prov-incap", "in_cap"]]) {
+  for (const [id, fld] of [["#prov-maxtok", "max_tokens"], ["#prov-lotmax", "lot_max"], ["#prov-incap", "in_cap"]]) {
     const el = $(id);
     if (el && el.value.trim() !== String(pr?.[fld] ?? "")) pc[fld] = el.value.trim();
   }

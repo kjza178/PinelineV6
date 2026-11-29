@@ -454,7 +454,12 @@ def apply_result(store: ScriptStore, rows: list[dict], job: dict, res: dict[int,
 def _is_truncated(e: BaseException) -> bool:
     """Phản hồi bị cắt cụt (model hết trần output giữa chừng) — không phải JSON sai kiểu khác."""
     low = str(e).lower()
-    return isinstance(e, BadOutput) and ("cụt" in low or "fence mở" in low)
+    if not (isinstance(e, BadOutput) and ("cụt" in low or "fence mở" in low)):
+        return False
+    # phản hồi rác RẤT NGẮN (vd 8 token) không phải bị cắt vì trần output → không chia lô (thử lại như lỗi thường)
+    import re as _re
+    m = _re.search(r"len=(\d+)", low)
+    return not m or int(m.group(1)) >= 1500
 
 
 def run(store: ScriptStore, pv: PlanView, *, model: str | None, stop_check=None, progress=None,

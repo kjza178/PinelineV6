@@ -71,3 +71,11 @@ def test_truncated_lot_split_immediately(monkeypatch):
     monkeypatch.setattr(cfg, "workers_for", lambda m: 1)
     st = sr.run(Store(), pv=None, model="keyora/x", batch=40, film=None)
     assert calls == [40, 20, 20] and st["n_left"] == 0                     # chia đôi ngay, không đợi lượt cuối
+
+
+def test_raise_output_cap_grows_lot_and_tiny_garbage_not_split(conf):
+    """Trần output 8192 là của Pineline (không phải relay) — nâng 16384 thì lô to theo; rác 8 token không chia lô."""
+    ai_models.apply(providers_cfg={"keyora": {"max_tokens": "16384"}})
+    assert film_context.lot_size("keyora/glm", object(), 150 * 32) == 150      # (16384−600)÷90 = 175 ≥ 150
+    assert not sr._is_truncated(sr.BadOutput("JSON hỏng/cụt (len=30) · cuối='ok'"))
+    assert sr._is_truncated(sr.BadOutput("JSON hỏng/cụt (len=24000)"))

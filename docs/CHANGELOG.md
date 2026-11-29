@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-11-29
+- **Trần output (max_tokens) của nhà cung cấp tùy chỉnh chỉnh ngay ở trang nhà cung cấp** (trước chỉ ở bảng Nâng cao).
+  Kiểm thực tế với relay Keyora (user): 8192 là trần Pineline tự gửi (`<ENV>_MAX_TOKENS`, mặc định 8192), không phải của
+  relay — DS/GLM 16384 qua 150/150 câu. Nâng trần → lô tự to theo ((trần − 600) ÷ 90 câu). Phản hồi rác rất ngắn
+  (< 1500 ký tự) không bị coi là «cụt» nên không chia đôi lô oan.
 - **Giới hạn riêng từng nhà cung cấp AI** (dịch vụ trung gian giới hạn in/out, vd Keyora/DS-flash: lô 100 ổn, 150+ cụt):
   Cài đặt → AI → «Lô tối đa (câu)» (`<ENV>_LOT_MAX`) và «Trần input (token)» (`<ENV>_MAX_INPUT_TOKENS`, phim dài tự chia
   chương cho vừa); có ở bảng Nâng cao (mọi nhà) và trang nhà cung cấp tùy chỉnh. Không ghi cứng theo tên model, không
