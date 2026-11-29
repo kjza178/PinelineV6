@@ -2968,6 +2968,26 @@ def _merge_worker(base: str) -> None:
                 _move_to_trash(folder, [folder / info["merged_file"]])
                 _hist(name, "remerge", f"{chk.get('reason')} → gộp lại")
 
+        # F1 (2026-11-29): đường gộp cũ (/api/hg/merge — feeder, Trợ lý AI) cũng phải kiểm tập như hàng gộp V6
+        # (services.disk_library.check_episodes). Trước: gộp lặng lẽ bỏ tập hỏng / thiếu tập rồi DỌN tập lẻ vào thùng
+        # rác → mất hẳn đoạn phim. Gộp bỏ qua tập lỗi: dùng «Gộp bỏ qua tập lỗi» ở Phim chờ làm (V6).
+        if folder and folder.is_dir():
+            _set_phase(name, "kiểm tập trước khi gộp")
+            try:
+                from services import disk_library as _dlib
+                chk_ep = _dlib.check_episodes(folder)
+            except Exception as e:  # noqa: BLE001
+                chk_ep = {"ok": False, "bad": [], "short": [], "missing": [], "_err": str(e)}
+            if not chk_ep.get("ok"):
+                if chk_ep.get("_err"):
+                    msg = f"KHÔNG gộp — kiểm tập lỗi: {chk_ep['_err']}"
+                else:
+                    msg = _dlib._check_msg(chk_ep)
+                print(f"[hg-merge] {name}: {msg}", flush=True)
+                _hist(name, "error", msg)
+                _finish(name)
+                continue
+
         # Tập mảnh lệch res → merge chuẩn hoá (scale+pad), bỏ Hongguo -c copy
         if folder and folder.is_dir():
             _set_phase(name, "kiểm tra độ phân giải từng tập")
