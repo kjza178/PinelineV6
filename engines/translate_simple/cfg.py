@@ -203,6 +203,12 @@ def full_max_tokens() -> int:
     return _int("SIMPLE_FULL_MAX_TOKENS", 40000, 2000, 2000000)
 
 
+def local_prefix_tokens() -> int:
+    """B3 (2026-11-29): trần phần đầu (hồ sơ phim) gửi AI trên máy khi dự phòng — llama ctx nhỏ, cả phim 20–40k token
+    → 400. SIMPLE_LOCAL_PREFIX_TOKENS (mặc định 6000)."""
+    return _int("SIMPLE_LOCAL_PREFIX_TOKENS", 6000, 0, 200000)
+
+
 def chapter_margin() -> int:
     return _int("SIMPLE_CHAPTER_MARGIN", 100, 0, 2000)
 

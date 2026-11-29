@@ -231,9 +231,17 @@ def call_llm(system: str, user: str, want: set[int], *, model: str | None, stop_
         model = live
 
     def _call(m):
+        local = _is_local(m) and m != model
+        mm = _local_msgs(msgs, prefix, label) if local else msgs
+
         def _once():
-            out = chat(msgs, model=m, temperature=cfg.temperature(), json_mode=True,
-                       max_tokens=cfg.out_cap(m), timeout=cfg.timeout())
+            if local:
+                with _local_sem():
+                    out = chat(mm, model=m, temperature=cfg.temperature(), json_mode=True,
+                               max_tokens=cfg.out_cap(m), timeout=cfg.timeout())
+            else:
+                out = chat(mm, model=m, temperature=cfg.temperature(), json_mode=True,
+                           max_tokens=cfg.out_cap(m), timeout=cfg.timeout())
             res = parse_lines(out, want)
             if pair_sink is not None:
                 pair_sink.extend(parse_new_pairs(out))
@@ -276,6 +284,50 @@ def call_llm(system: str, user: str, want: set[int], *, model: str | None, stop_
             last_err = e
             _mark_dead(fb, e)
     raise last_err or RuntimeError("mọi model (chính + dự phòng) đều đang lỗi")
+
+
+def _is_local(m: str | None) -> bool:
+    try:
+        from core.local_ai import is_local_model
+        return is_local_model(m)
+    except Exception as e:  # noqa: BLE001
+        print(f"[simple] không xác định được model máy {m!r}: {e}", flush=True)
+        return False
+
+
+_LOCAL_SEM_OBJ: dict = {"n": 0, "sem": None}
+
+
+def _local_sem():
+    """B3 (2026-11-29): dự phòng sang AI trên máy giữa luồng soát 32 lô song song (số luồng của nhà cung cấp API) → llama
+    bị dội 32 request. Giới hạn số request đồng thời tới AI máy = workers_for("local") (SIMPLE_WORKERS / LOCAL_*)."""
+    n = max(1, cfg.workers_for("local"))
+    if _LOCAL_SEM_OBJ["sem"] is None or _LOCAL_SEM_OBJ["n"] != n:
+        _LOCAL_SEM_OBJ.update(n=n, sem=threading.BoundedSemaphore(n))
+    return _LOCAL_SEM_OBJ["sem"]
+
+
+def _local_msgs(msgs: list[dict], prefix: str | None, label: str) -> list[dict]:
+    """B3: phần đầu chế độ full = hồ sơ phim + CẢ PHIM (20–40k token) — AI máy (ctx nhỏ) trả 400. Gửi AI máy chỉ phần hồ
+    sơ phim (bỏ khối toàn bộ phim), cắt theo SIMPLE_LOCAL_PREFIX_TOKENS."""
+    if not prefix:
+        return msgs
+    from .film_context import est_tokens
+    cap = cfg.local_prefix_tokens()
+    short = prefix
+    for mark in ("\n\nTOÀN BỘ PHIM", "\n\nĐOẠN PHIM"):
+        k = short.find(mark)
+        if k > 0:
+            short = short[:k]
+            break
+    if est_tokens(short) > cap:
+        short = short[: max(0, cap * 2)]
+    out = [x for x in msgs if not (x.get("role") == "user" and x.get("content") == prefix)]
+    if short.strip() and cap > 0:
+        out.insert(1, {"role": "user", "content": short})
+    print(f"{label} dự phòng AI máy: phần đầu ~{est_tokens(prefix)} → ~{est_tokens(short) if cap else 0} token "
+          f"(bỏ khối cả phim)", flush=True)
+    return out
 
 
 # 2026-11-21: model vừa hỏng hẳn (hết tiền, key sai, mất mạng sau khi đã thử lại) → các lô sau đi thẳng sang dự phòng
