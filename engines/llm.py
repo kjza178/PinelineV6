@@ -5,8 +5,8 @@ local/… (Ollama), llama/… hoặc "local" (llama-server :8083). V6 không cò
 Cấu hình qua config.json / pineline.config.json (LLM_* / TRANSLATE_MODEL / REVIEW_MODEL: file config thắng env):
     LLM_BASE_URL   mặc định http://127.0.0.1:8083/v1 (llama-server local)
     LLM_API_KEY    (chỉ đặt trong pineline.config.json — không ghi key vào code/.bat)
-    LLM_MODEL      ollama/gemma4:31b-cloud
-    TRANSLATE_MODEL ollama/gemma4:31b-cloud
+    LLM_MODEL      local
+    TRANSLATE_MODEL local
 """
 from __future__ import annotations
 

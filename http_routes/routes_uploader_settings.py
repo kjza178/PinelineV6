@@ -78,7 +78,7 @@ def get_all_settings():
         "LLM_MODEL": config.get("LLM_MODEL") or "local",
         "TRANSLATE_MODEL": config.get("TRANSLATE_MODEL") or "local",
         "REVIEW_MODEL": config.get("REVIEW_MODEL") or "local",
-        "AGENT_MODEL": config.get("AGENT_MODEL") or "ollama/gemma4:31b-cloud",
+        "AGENT_MODEL": config.get("AGENT_MODEL") or "local",
         "AGENT_FALLBACK_MODEL": config.get("AGENT_FALLBACK_MODEL") or "openclaw",
         "AGENT_BASE_URL": config.get("AGENT_BASE_URL") or "",
         "AGENT_API_KEY": config.get("AGENT_API_KEY") or "",

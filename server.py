@@ -7818,7 +7818,7 @@ def api_agent_brain_tick():
 @app.get("/api/models")
 @app.get("/api/llm/models")
 def get_available_llm_models():
-    """Trả về danh sách toàn bộ các model LLM khả dụng (llama-server :8083, Ollama, 9router)."""
+    """Trả về danh sách toàn bộ các model LLM khả dụng (llama-server :8083, Ollama, nhà cung cấp API)."""
     try:
         from engines.llm import list_available_models
         return list_available_models()

@@ -14,12 +14,11 @@ Kiểm tra nhanh mọi thứ: **`python scripts\check_env.py`** (doctor; xem m�
 | **FFmpeg** (ffmpeg + ffprobe trong PATH) | `winget install Gyan.FFmpeg`, mở lại CMD, `ffmpeg -version`. |
 | **install.py** | `python scripts\install\install.py --gpu --cuda cu128` — tạo `pineline_env` + `vieneu_env`, ghi `pineline.config.json`. |
 
-**Ollama KHÔNG còn bắt buộc** (bản cũ ghi vậy là sai): code dịch/review gọi LLM OpenAI-compatible qua `LLM_BASE_URL`
-(máy gốc: llama-server :8083 + 9router). Ollama chỉ dùng nếu bạn chọn model `local/...`.
+**Ollama KHÔNG bắt buộc.** V6 dùng 3 loại AI, chọn trong **Cài đặt → AI dịch** (không cần sửa file):
+nhà cung cấp API (DeepSeek, Alibaba Qwen, hoặc «+ Thêm nhà cung cấp khác…» — OpenAI, Gemini, OpenRouter…), Aurora
+(`chatgpt/…`), AI trên máy (`local` = llama-server :8083, `local/<tên>` = Ollama). Không còn 9router / `LLM_BASE_URL`.
 
-## 2. LLM dịch/review — chọn 1 trong 2
-
-**A. Giống máy gốc: llama.cpp `llama-server` + presets GGUF**
+## 2. AI trên máy (tuỳ chọn): llama.cpp `llama-server` + presets GGUF
 
 - Cài llama.cpp (bản CUDA), tải GGUF.
 - Thư mục presets (máy gốc `E:\models\presets`) gồm `models.json`, `active.json`, script đổi model `start-model.ps1`
@@ -27,16 +26,7 @@ Kiểm tra nhanh mọi thứ: **`python scripts\check_env.py`** (doctor; xem m�
 - Khác máy gốc thì sửa: `LLAMA_BASE_URL` (vd `http://127.0.0.1:8090/v1`), `MODEL_PRESETS_DIR`, `MODEL_START_SCRIPT`.
   Không dùng PowerShell → `MODEL_START_CMD`, vd `"bash /opt/llama/switch.sh {preset} --port {port}"`
   (placeholder: `{script} {preset} {presets_dir} {host} {port} {base_url}`).
-
-**B. LLM khác (không llama.cpp / không presets)**
-
-- `LLM_BASE_URL` = endpoint OpenAI-compatible (Ollama `http://127.0.0.1:11434/v1`, 9router, OpenAI, LM Studio…),
-  `LLM_API_KEY`, `LLM_MODEL`, `TRANSLATE_MODEL`.
-- `AUTO_SWITCH_PRESETS=0` (hoặc để thư mục presets không tồn tại): Pineline **bỏ qua đổi preset, không lỗi**,
-  dùng model đang chạy.
-- `LLAMA_BASE_URL` để trống: nếu `LLM_BASE_URL` trỏ localhost thì llama = LLM_BASE_URL, không thì `127.0.0.1:8083`.
-
-Model `ollama/...-cloud` đi qua 9router: `CLOUD_LLM_BASE_URL` + `CLOUD_LLM_API_KEY`.
+- Không có presets: `AUTO_SWITCH_PRESETS=0` → Pineline bỏ qua đổi preset, dùng model đang chạy.
 
 ## 3. Aurora / ChatGPT proxy (tuỳ chọn)
 
@@ -79,7 +69,7 @@ mklink /J work E:\pineline_work
 ## 7. Bảng key phụ thuộc máy
 
 Đặt trong `pineline.config.json` (ưu tiên: biến môi trường > file > mặc định; riêng `LLM_*`, `AGENT_*`,
-`CHATGPT_*`, `AURORA_BASE_URL`, `CLOUD_LLM_*`: file > env). Mẫu đầy đủ: `config\pineline.config.example.json` (mục `_machine_keys_help`).
+`CHATGPT_*`, `AURORA_BASE_URL`: file > env). Mẫu đầy đủ: `config\pineline.config.example.json` (mục `_machine_keys_help`).
 
 | Key | Mặc định | Ý nghĩa |
 |-----|----------|---------|

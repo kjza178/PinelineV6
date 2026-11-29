@@ -55,7 +55,7 @@ from state import job_state as js  # V6 F1: mọi ghi manifest qua state
 STAGE = "translate"
 MODEL = os.getenv("TRANSLATE_MODEL") or None    # None -> chat() dùng LLM_MODEL
 # Model RÀ VĂN PHONG (lượt 2). Ưu tiên REVIEW_MODEL → TRANSLATE_MODEL → LLM_MODEL.
-# Tất cả đi qua 9router API (không dùng Ollama local).
+# (V6: model theo tiền tố — nhà cung cấp API / Aurora / AI trên máy; không còn 9router.)
 REVIEW_MODEL = os.getenv("REVIEW_MODEL") or MODEL or None
 try:
     from core.config import get as _cfg_get
@@ -3179,7 +3179,7 @@ def run_review(
     print(f"[review] Model={rmodel} | soát {len(todo)}/{total} câu, lô {batch}.", flush=True)
 
     # Chuyển đổi model preset AI local (Lượt 2: Rà soát chuẩn xác) nếu rmodel là local
-    # Nếu rmodel là 31B (9router) thì KHÔNG nạp 26B trước để tiết kiệm trọn vẹn VRAM
+    # Nếu rmodel là model 31B thì KHÔNG nạp 26B trước để tiết kiệm trọn vẹn VRAM
     auto_switch = (_cfg_get("AUTO_SWITCH_PRESETS", "1") or "1").strip() in ("1", "true", "yes")
     if auto_switch and todo and _is_llama_local_model(rmodel):
         try:

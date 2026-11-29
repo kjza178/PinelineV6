@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-11-29
+- **Bỏ hẳn phần 9router còn sót:** cấu hình mẫu không còn đặt model mặc định `ollama/…-cloud` (máy mới dùng mẫu sẽ bị
+  chặn model) → `local`; trang cài đặt cũ mặc định Trợ lý `local`; bỏ khoá `CLOUD_LLM_*`, hàm
+  `machine.cloud_llm_base_url`, hướng dẫn 9router trong `docs/SETUP_MAY_MOI.md`. Giữ bước chặn: cấu hình cũ còn model
+  `ollama/…-cloud` vẫn tự chạy bằng AI trên máy / báo đổi model.
 - **`pineline.config.json` thôi nằm trong git** (đã có trong .gitignore nhưng vẫn bị theo dõi từ commit đầu): mỗi lần
   repo sửa bản mẫu thì `git pull` trên máy thật báo «local changes would be overwritten», và có nguy cơ commit nhầm
   API key lên repo public. Nay là file RIÊNG của máy (mẫu: `config/pineline.config.example.json`,

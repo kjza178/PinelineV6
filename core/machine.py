@@ -10,7 +10,6 @@ Dịch vụ TUỲ CHỌN (thiếu thì tính năng đó báo lỗi rõ / bỏ qu
   - llama-server + presets (đổi model GGUF bằng script)      → AUTO_SWITCH_PRESETS, MODEL_PRESETS_DIR...
   - Aurora / ChatGPT proxy (model `chatgpt/...`)             → AURORA_BASE_URL / CHATGPT_BASE_URL
   - Hongguo 2 (tải phim — engine RPC, agents/hongguo_rpc)    → HG2_* / tự dò thư mục cài
-  - 9router / cloud LLM (model `ollama/...-cloud`)           → CLOUD_LLM_BASE_URL
 
 Chỉ dùng stdlib (scripts/check_env.py import được khi chưa cài requirements).
 """
@@ -246,11 +245,6 @@ def aurora_missing_hint() -> str:
 
 
 # ── Dịch vụ / thư mục khác ───────────────────────────────────────────────────
-def cloud_llm_base_url() -> str:
-    """2026-11-21: router cloud (9router) đã bỏ hoàn toàn — luôn trống (giữ hàm cho code cũ gọi)."""
-    return ""
-
-
 def mt_model_dir() -> Path:
     return Path(setting("MT_MODEL_DIR"))
 

@@ -43,7 +43,7 @@ def test_defaults_keep_old_values(cfg):
     assert machine.mt_model_dir() == Path(r"E:\models\mt")
     assert machine.library_dir() == Path(r"D:\Lib")
     assert machine.yt_uploader_dir() == Path(r"Z:\yt_uploader")
-    assert machine.cloud_llm_base_url() == ""          # 2026-11-15: V6 bỏ 9router — mặc định tắt (chỉ bật khi cấu hình rõ)
+    assert not hasattr(machine, "cloud_llm_base_url")     # 2026-11-29: 9router bỏ hẳn
     assert machine.aurora_base_urls() == ["http://127.0.0.1:3377/v1"]   # 2026-11-17: không còn Aurora LAN dự phòng
     assert machine.flag("AUTO_SWITCH_PRESETS")
 
@@ -55,10 +55,8 @@ def test_lan_urls_skipped_unless_allowed(cfg):
     cfg["AURORA_FALLBACK_URLS"] = "http://192.168.1.50:5005/v1,https://aurora.example.com/v1"
     cfg["CLOUD_LLM_BASE_URL"] = "http://192.168.1.50:20128/v1"
     assert machine.aurora_base_urls() == ["http://127.0.0.1:3377/v1", "https://aurora.example.com/v1"]
-    assert machine.cloud_llm_base_url() == ""
     cfg["ALLOW_LAN_LLM"] = "1"
     assert "http://192.168.1.50:5005/v1" in machine.aurora_base_urls()
-    assert machine.cloud_llm_base_url() == ""          # 2026-11-21: 9router bỏ hoàn toàn (kể cả ALLOW_LAN_LLM=1)
 
 
 def test_llm_settings_lan_base_falls_back_local(monkeypatch):
