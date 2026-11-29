@@ -445,16 +445,28 @@ def fallback_model(primary: str | None = None) -> str | None:
 _LIVE: dict = {"seen": None, "switch": {}}
 
 
-def live_model(current: str | None) -> str | None:
+def live_begin() -> None:
+    """B1 (2026-11-29): gọi lúc job bắt đầu dịch — nhớ SIMPLE_MODEL lúc đó. Trước: «seen» chỉ được ghi ở lô đầu tiên,
+    nên đổi Cài đặt sau khi job khởi động mà trước lô đầu (đang dựng plan, có thể vài phút) → cả lượt chạy model cũ."""
+    m = str(get("SIMPLE_MODEL", "") or "").strip()
+    if m and _LIVE["seen"] is None:
+        _LIVE["seen"] = m
+
+
+def live_model(current: str | None, *, pinned: bool = False) -> str | None:
     """2026-11-21: đổi «Soát & dịch» (SIMPLE_MODEL) trong Cài đặt khi job đang dịch → lô kế tiếp dùng model mới
     (trước: giữ model lúc bắt đầu tới hết lượt). Chỉ đổi model ĐÃ BỊ THAY trong Cài đặt — model dự phòng gọi có chủ
-    đích (vá bằng dự phòng) giữ nguyên."""
+    đích (vá bằng dự phòng) giữ nguyên.
+    pinned=True (B1 2026-11-29): model gọi có chủ đích (vá bằng dự phòng) — không bao giờ đổi. Trước: Cài đặt đổi chính
+    A→B rồi B→A thì bảng đổi có {B: A} → lượt vá bằng dự phòng B bị đổi ngầm sang chính A."""
     m = str(get("SIMPLE_MODEL", "") or "").strip()
     seen = _LIVE["seen"]
     if m and seen is not None and m != seen:
         _LIVE["switch"] = {k: m for k in (*_LIVE["switch"].keys(), seen) if k != m}
     if m:
         _LIVE["seen"] = m
+    if pinned:
+        return current
     return _LIVE["switch"].get(current or "", current)
 
 

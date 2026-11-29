@@ -13,7 +13,8 @@ from .script_store import ScriptStore
 
 
 def run(store: ScriptStore, pv: PlanView, flags: dict[int, list[dict]], *, model: str | None,
-        stop_check=None, progress=None, rounds: int | None = None) -> tuple[dict[int, list[dict]], list[dict]]:
+        stop_check=None, progress=None, rounds: int | None = None,
+        pinned: bool = False) -> tuple[dict[int, list[dict]], list[dict]]:
     """Trả (cờ còn lại, nhật ký từng lượt [{round, sent, fixed, left}])."""
     rows = store.rows
     rounds = cfg.repair_rounds() if rounds is None else max(0, min(2, int(rounds)))
@@ -41,7 +42,8 @@ def run(store: ScriptStore, pv: PlanView, flags: dict[int, list[dict]], *, model
             system, user = stage_review.build_prompt(lot, j["before"], j["after"], pv, repair_flags=flags, film=ch)
             try:
                 res = stage_review.call_llm(system, user, want, model=model, stop_check=stop_check,
-                                            label="[simple-repair]", prefix=ch.text if ch is not None else None)
+                                            label="[simple-repair]", prefix=ch.text if ch is not None else None,
+                                            pinned=pinned)
             except Exception as e:  # noqa: BLE001
                 if "stopped by user" in str(e).lower():
                     raise

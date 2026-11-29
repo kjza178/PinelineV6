@@ -212,7 +212,8 @@ def build_prompt(rows: list[dict], before: list[dict], after: list[dict], pv: Pl
 
 # ---------------------------------------------------------------------------- gọi LLM
 def call_llm(system: str, user: str, want: set[int], *, model: str | None, stop_check=None,
-             label: str = "[simple]", pair_sink: list | None = None, prefix: str | None = None) -> dict[int, dict]:
+             label: str = "[simple]", pair_sink: list | None = None, prefix: str | None = None,
+             pinned: bool = False) -> dict[int, dict]:
     """1 lần gọi (qua cloud_retry) + parse chặt. Ném lỗi khi lô hỏng.
     pair_sink: list nhận đề xuất "new_pairs" của lần gọi THÀNH CÔNG (không ảnh hưởng rv).
     prefix: phần đầu cả phim (chế độ full) — message user RIÊNG đứng ngay sau system, giống hệt nhau mọi lô để
@@ -224,7 +225,7 @@ def call_llm(system: str, user: str, want: set[int], *, model: str | None, stop_
         msgs.append({"role": "user", "content": prefix})
     msgs.append({"role": "user", "content": user})
 
-    live = cfg.live_model(model)
+    live = cfg.live_model(model, pinned=pinned)
     if live and live != model:
         print(f"{label} Cài đặt đổi model soát {model} → {live} (áp dụng từ lô này)", flush=True)
         model = live

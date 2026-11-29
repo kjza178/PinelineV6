@@ -345,6 +345,7 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
         prog(f"làm tiếp: đã dịch {n_have}/{len(store.rows)} câu, chỉ dịch {len(store.rows) - n_have} câu còn lại",
              force_write=True)
     model = cfg.review_model(wd)
+    cfg.live_begin()
     try:
         # 2) plan (V6 không dịch thô NMT — AI dịch thẳng ở bước soát)
         plan, dinfo = stage_draft.run(store, segments, target, force=force, progress=prog)
@@ -412,7 +413,7 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
                     soft = {i: fl for i, fl in flags.items() if i not in hard}
                     try:
                         hard_left, blog = repair.run(store, pv, hard, model=bmodel, stop_check=stop_check,
-                                                     progress=prog, rounds=1)
+                                                     progress=prog, rounds=1, pinned=True)
                     except Exception as e_b:  # noqa: BLE001 — dự phòng lỗi thì giữ cờ cũ, cổng quyết như trước
                         print(f"[simple] vá dự phòng {bmodel} lỗi: {type(e_b).__name__}: {e_b}", flush=True)
                         if "stopped by user" in str(e_b):
