@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-11-29
+- **`pineline.config.json` thôi nằm trong git** (đã có trong .gitignore nhưng vẫn bị theo dõi từ commit đầu): mỗi lần
+  repo sửa bản mẫu thì `git pull` trên máy thật báo «local changes would be overwritten», và có nguy cơ commit nhầm
+  API key lên repo public. Nay là file RIÊNG của máy (mẫu: `config/pineline.config.example.json`,
+  `config/pineline.config.rtx5060ti.json`). 2 test `test_chatgpt_route` dùng file cấu hình tạm thay vì file của repo.
 - **Job xong ngoài hàng chờ («Chạy tự động», «Chạy», làm lại 1 bước) tự đăng lên kênh đã gán** — hook ghi manifest
   (`server._publish_on_done_hook`); trước chỉ runner hàng chờ + ghép Full nền làm việc này. Xoá job gỡ luôn bản ghi
   hàng đăng YouTube của job (+ part). **Cần restart server.** (`docs/fixes/2026-11-29-bughunt-dot3.md`, mục cuối)
