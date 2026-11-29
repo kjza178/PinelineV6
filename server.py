@@ -7493,6 +7493,22 @@ def _startup_split_merge_heal():
 
 
 @app.on_event("startup")
+def _resume_publish_queue():
+    """D5 (2026-11-29): hàng đăng YouTube còn bản ghi sau restart → chạy tiếp (đợi 30 s cho server lên hẳn)."""
+    if _UNDER_PYTEST:
+        return
+
+    def _go():
+        time.sleep(30)
+        try:
+            import agents.auto_publisher as _ap
+            _ap.resume_queue_on_startup()
+        except Exception as e:  # noqa: BLE001
+            print(f"[startup] chạy tiếp hàng đăng lỗi: {e}", flush=True)
+    threading.Thread(target=_go, name="publish-resume", daemon=True).start()
+
+
+@app.on_event("startup")
 def _start_background_services():
     """V6 F4: autopilot/feeder/runwatch/film_db/config-live (+ auto-publish nếu cờ) chạy TRONG server
     (services/background.py) khi instance bật cờ `feeder` — sidecar theo instance không chạy chúng nữa.

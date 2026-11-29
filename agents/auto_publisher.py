@@ -904,6 +904,32 @@ def _drain_publish_queue_async(*, manual: bool = False) -> None:
         _drain_thread.start()
 
 
+def resume_queue_on_startup() -> int:
+    """D5 (2026-11-29): restart server giữa lúc đăng → hàng đăng (data/auto_publish_queue.json) còn bản ghi nhưng không
+    ai drain lại (v6: worker auto_publish tắt; drain chỉ được gọi khi có bản ghi MỚI) → video không bao giờ được đăng.
+    Khi khởi động: job kẹt «uploading» (không tiến trình nào giữ khoá) → bỏ dấu kẹt; còn bản ghi → chạy drain.
+    Bản ghi trong hàng = người dùng đã chọn đăng (tab YouTube / tự đăng) nên không phụ thuộc cờ auto_publish."""
+    items = _read_publish_queue()
+    if not items:
+        return 0
+    for jid in dict.fromkeys(str(it.get("job_id") or "").strip() for it in items):
+        if not jid or is_job_uploading(jid):
+            continue
+        wd = _work_dir(jid)
+        if not (wd / "manifest.json").is_file():
+            continue
+        try:
+            def _unstick(d):
+                if d.get("upload_status") == "uploading" and not d.get("yt_url"):
+                    d.pop("upload_status", None)
+            js.mutate(wd, _unstick)
+        except Exception as e:  # noqa: BLE001
+            print(f"[auto-publish] bỏ dấu «uploading» kẹt của {jid} lỗi: {e}", flush=True)
+    print(f"[auto-publish] khởi động: hàng đăng còn {len(items)} bản ghi → chạy tiếp", flush=True)
+    _drain_publish_queue_async()
+    return len(items)
+
+
 def _is_yt_upload_limit_error(err: Any) -> bool:
     """True nếu YouTube báo hết hạn mức upload ngày (uploadLimitExceeded)."""
     s = str(err or "").lower()

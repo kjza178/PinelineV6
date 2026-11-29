@@ -81,3 +81,16 @@ def test_scan_skips_jobs_with_assigned_channels(tmp_path, monkeypatch):
                         [{"job_id": j, "work_exists": True} for j in ("A", "B", "C")])
     got = [f["job_id"] for f in ap._collect_and_enqueue_done_jobs()]
     assert got == ["B"] and [it["job_id"] for it in ap._read_publish_queue()] == ["B"]
+
+
+def test_d5_restart_resumes_queue_and_unsticks(pub, tmp_path, monkeypatch):
+    """D5: restart giữa lúc đăng — hàng đăng còn bản ghi → khởi động chạy tiếp, bỏ dấu «uploading» kẹt."""
+    (tmp_path / "work" / "J1" / "manifest.json").write_text(json.dumps({"upload_status": "uploading", "stages": {}}),
+                                                            encoding="utf-8")
+    monkeypatch.setattr(ap, "is_job_uploading", lambda j: False)
+    ap._enqueue_job_record("J1", account_id="chB", privacy="unlisted")
+    assert ap.resume_queue_on_startup() == 1
+    ap._drain_thread.join(timeout=10)
+    assert pub == [("J1", "chB", "unlisted", False)]
+    m = json.loads((tmp_path / "work" / "J1" / "manifest.json").read_text(encoding="utf-8"))
+    assert m.get("upload_status") != "uploading"
