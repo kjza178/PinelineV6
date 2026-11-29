@@ -316,15 +316,17 @@ def _is_local(m: str | None) -> bool:
 
 
 _LOCAL_SEM_OBJ: dict = {"n": 0, "sem": None}
+_LOCAL_SEM_LOCK = threading.Lock()
 
 
 def _local_sem():
     """B3 (2026-11-29): dự phòng sang AI trên máy giữa luồng soát 32 lô song song (số luồng của nhà cung cấp API) → llama
     bị dội 32 request. Giới hạn số request đồng thời tới AI máy = workers_for("local") (SIMPLE_WORKERS / LOCAL_*)."""
     n = max(1, cfg.workers_for("local"))
-    if _LOCAL_SEM_OBJ["sem"] is None or _LOCAL_SEM_OBJ["n"] != n:
-        _LOCAL_SEM_OBJ.update(n=n, sem=threading.BoundedSemaphore(n))
-    return _LOCAL_SEM_OBJ["sem"]
+    with _LOCAL_SEM_LOCK:
+        if _LOCAL_SEM_OBJ["sem"] is None or _LOCAL_SEM_OBJ["n"] != n:
+            _LOCAL_SEM_OBJ.update(n=n, sem=threading.BoundedSemaphore(n))
+        return _LOCAL_SEM_OBJ["sem"]
 
 
 def _local_msgs(msgs: list[dict], prefix: str | None, label: str) -> list[dict]:
@@ -374,14 +376,16 @@ def lot_specific(e: BaseException) -> bool:
     if _MODEL_WIDE_400_RE is None:
         _MODEL_WIDE_400_RE = re.compile(
             r"model[^|]{0,60}(not exist|does not exist|not found|invalid|unknown|not supported)|"
-            r"(invalid|unknown)[^|]{0,20}model|api[ _-]?key|unauthori[sz]ed|insufficient|balance|billing", re.I)
+            r"(invalid|unknown)[^|]{0,20}model|api[ _-]?key|unauthori[sz]ed|insufficient|balance|billing|"
+            r"access denied|good standing|arrear|account|max_tokens|max_completion_tokens", re.I)   # review R7
     text = " | ".join(str(x) for x in cloud_retry._chain(e))
     st = cloud_retry.error_status(e)
     if st in (413, 422):
         return True
     if st == 400:
         return not _MODEL_WIDE_400_RE.search(text)
-    return bool(re.search(r"content[ _-]?(filter|policy|management|risk)|moderation|data_inspection|"
+    return bool(re.search(r"chỉ trả phần suy nghĩ|"          # review R4: model suy luận cạn token ở lô lớn
+                          r"content[ _-]?(filter|policy|management|risk)|moderation|data_inspection|"
                           r"inappropriate|sensitive|context[ _-]?length|maximum context|too (large|long)|"
                           r"payload too large|request entity", text, re.I))
 

@@ -78,6 +78,8 @@ def _import_legacy(inst: Instance):
         # server đã được import trước đó với work root khác (vd test) → căn lại cho instance này
         server.WORK_ROOT = want
         server.job_queue.WORK_ROOT = want
+        if not getattr(server, "_UNDER_PYTEST", False):
+            server.job_queue._load()      # review R8: nạp lại hàng chờ của work root này (A9)
     return server
 
 

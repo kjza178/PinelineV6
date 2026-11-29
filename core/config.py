@@ -114,6 +114,26 @@ def inject_env() -> None:
     os.environ[FORCED_ENV] = ",".join(sorted(forced | _forced_keys()))
 
 
+_LEGACY: dict = {"mt": None, "data": {}}
+
+
+def _legacy_cfg() -> dict:
+    """config.json (file thứ 2 inject_env chép vào env) — đọc lại khi file đổi."""
+    p = ROOT / "config.json"
+    try:
+        mt = p.stat().st_mtime_ns
+    except OSError:
+        return {}
+    if _LEGACY["mt"] != mt:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            _LEGACY.update(mt=mt, data=d if isinstance(d, dict) else {})
+        except (OSError, ValueError) as e:
+            print(f"[config] đọc config.json lỗi: {e}", flush=True)
+            _LEGACY.update(mt=mt, data={})
+    return _LEGACY["data"]
+
+
 def get(key: str, default: str | None = None) -> str | None:
     """env var  >  config.json  >  default.
 
@@ -127,7 +147,12 @@ def get(key: str, default: str | None = None) -> str | None:
         if v is not None and str(v).strip() != "":
             return str(v)
         if _CFG and key in (_from_file_keys() | _forced_keys()):
-            return default        # B6: env chỉ là bản chép từ file lúc khởi động — file đã xoá key → mặc định
+            # B6: env chỉ là bản chép từ file lúc khởi động — file đã xoá key → mặc định. Review R1: key nạp từ
+            # config.json (file thứ 2 của inject_env, get() không đọc nó) vẫn giữ giá trị env như trước.
+            lv = _legacy_cfg().get(key)
+            if lv is not None and str(lv).strip() != "":
+                return os.getenv(key) or str(lv)
+            return default
         v = os.getenv(key)
         if v:
             return v

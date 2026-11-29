@@ -60,3 +60,12 @@ def test_model_wide_error_still_marks_dead(env, exc):
     env.exc = exc
     stage_review.call_llm("sys", "BAD", {1}, model="main/x")
     assert stage_review._is_dead("main/x")
+
+
+@pytest.mark.parametrize("exc,lot", [
+    (_HTTPErr(400, "Access denied, please make sure your account is in good standing"), False),   # review R7
+    (_HTTPErr(400, "Invalid max_tokens value, the valid range is [1, 8192]"), False),
+    (RuntimeError("model x chỉ trả phần suy nghĩ, không có câu trả lời"), True),                     # review R4
+])
+def test_review_classification(exc, lot):
+    assert stage_review.lot_specific(exc) is lot

@@ -928,7 +928,7 @@ def resume_queue_on_startup() -> int:
     ai drain lại (v6: worker auto_publish tắt; drain chỉ được gọi khi có bản ghi MỚI) → video không bao giờ được đăng.
     Khi khởi động: job kẹt «uploading» (không tiến trình nào giữ khoá) → bỏ dấu kẹt; còn bản ghi → chạy drain.
     Bản ghi trong hàng = người dùng đã chọn đăng (tab YouTube / tự đăng) nên không phụ thuộc cờ auto_publish."""
-    items = _read_publish_queue()
+    items = [it for it in _read_publish_queue() if _own_record(it)]
     if not items:
         return 0
     for jid in dict.fromkeys(str(it.get("job_id") or "").strip() for it in items):
@@ -939,8 +939,11 @@ def resume_queue_on_startup() -> int:
             continue
         try:
             def _unstick(d):
-                if d.get("upload_status") == "uploading" and not d.get("yt_url"):
-                    d.pop("upload_status", None)
+                if d.get("upload_status") == "uploading":
+                    if d.get("yt_url"):
+                        d["upload_status"] = "uploaded"     # review R7: đã đăng ≥1 kênh (như D12)
+                    else:
+                        d.pop("upload_status", None)
             js.mutate(wd, _unstick)
         except Exception as e:  # noqa: BLE001
             print(f"[auto-publish] bỏ dấu «uploading» kẹt của {jid} lỗi: {e}", flush=True)
@@ -959,11 +962,19 @@ def _is_yt_upload_limit_error(err: Any) -> bool:
     )
 
 
+def _own_record(item: dict) -> bool:
+    """Review R5 (2026-11-29): bản ghi hàng đăng thuộc instance NÀY (job có trong work root của tiến trình này).
+    Hàng đăng nằm ở data/ của CÂY, dùng chung mọi instance cùng cây (v6 / test / prod)."""
+    jid = str(item.get("job_id") or "").strip()
+    return not jid or _work_dir(jid).is_dir()
+
+
 def _drain_publish_queue_loop() -> None:
-    """Vòng lặp lấy từng job từ hàng đợi ra xuất bản tuần tự cho đến khi hết."""
+    """Vòng lặp lấy từng job từ hàng đợi ra xuất bản tuần tự cho đến khi hết.
+    Chỉ bản ghi của instance này (_own_record) — bản ghi instance khác để nguyên cho instance đó."""
     global _quota_until
     while not _stop_event.is_set():
-        items = _read_publish_queue()
+        items = [it for it in _read_publish_queue() if _own_record(it)]
         if not items:
             _sync_queue_state_badge()
             break
@@ -1052,6 +1063,11 @@ def publish_job(
         reasons0 = _oversized_youtube_reasons(row0, out0)
         if reasons0:
             msg = "Từ chối publish: file quá dài/nặng cho YouTube (" + "; ".join(reasons0) + ")"
+            # review B9 (2026-11-29): gỡ bản ghi khỏi hàng đăng — trước để nguyên → luồng drain lấy lại items[0] mỗi
+            # giây mãi mãi, mọi video sau bị chặn. Muốn đăng thì xác nhận ở UI (allow_oversized) để xếp lại.
+            print(f"[auto-publish] {job_id}: {msg} — gỡ khỏi hàng đăng", flush=True)
+            _dequeue_job_record(job_id, account_id or None)
+            _sync_queue_state_badge()
             return {
                 "ok": False,
                 "error": msg,
@@ -1159,10 +1175,11 @@ def _split_done_urls(job_id: str, account_id: str) -> dict[str, str]:
 
 
 def _file_sig(path) -> str:
-    """D10: chữ ký file gốc (cỡ:mtime_ns) — render lại → khác → link phần cũ không còn đúng video."""
+    """D10: chữ ký file gốc — render lại → khác → link phần cũ không còn đúng video. Review R9: chỉ CỠ file (chép /
+    remux faststart đổi mtime mà không đổi nội dung → trước bị coi là bản mới → đăng trùng lại từ phần 1)."""
     try:
         st = Path(path).stat()
-        return f"{st.st_size}:{st.st_mtime_ns}"
+        return f"{st.st_size}"
     except (OSError, TypeError):
         return ""
 
@@ -1342,6 +1359,9 @@ def _publish_job_internal(
             (now_utc, job_id)
         )
 
+    # D9: cờ «Bỏ qua» chỉ áp dụng cho job đang đăng — job mới bắt đầu sạch. Review R8: xoá TRƯỚC khi UI thấy job này
+    # là «đang đăng» (bấm Bỏ qua ngay khi nó vừa hiện không bị mất).
+    _skip_current.clear()
     update_auto_state(
         current_job_id=job_id,
         current_title=title_vi,
@@ -1351,7 +1371,6 @@ def _publish_job_internal(
         last_error=None,
     )
     _sync_queue_state_badge()
-    _skip_current.clear()          # D9: cờ «Bỏ qua» chỉ áp dụng cho job đang đăng — job mới bắt đầu sạch
 
     try:
         # 2. Kiểm tra nhận dạng Series / Group để dùng chung Master Thumbnail & Tags SEO
@@ -1623,6 +1642,7 @@ def _publish_job_internal(
         m.data["yt_url"] = yt_url
         m.data["uploaded_at"] = now_utc
         m.data["upload_status"] = "uploaded"
+        m.data.pop("upload_error", None)      # review R5: lỗi của lượt trước không còn đúng
         m.data["yt_account"] = account_id
         m.data["yt_channel"] = ch_title
         ups = m.data.get("yt_uploads") if isinstance(m.data.get("yt_uploads"), dict) else {}

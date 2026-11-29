@@ -454,9 +454,9 @@ _LIVE: dict = {"seen": None, "switch": {}}
 def live_begin() -> None:
     """B1 (2026-11-29): gọi lúc job bắt đầu dịch — nhớ SIMPLE_MODEL lúc đó. Trước: «seen» chỉ được ghi ở lô đầu tiên,
     nên đổi Cài đặt sau khi job khởi động mà trước lô đầu (đang dựng plan, có thể vài phút) → cả lượt chạy model cũ."""
-    m = str(get("SIMPLE_MODEL", "") or "").strip()
-    if m and _LIVE["seen"] is None:
-        _LIVE["seen"] = m
+    # review R5: _LIVE sống suốt tiến trình server (nhiều job) → luôn «quan sát» (cập nhật seen + bảng đổi) như
+    # live_model, không chỉ khi seen còn None (trước: chỉ job ĐẦU TIÊN sau khởi động được hưởng).
+    live_model(None)
 
 
 def live_model(current: str | None, *, pinned: bool = False) -> str | None:

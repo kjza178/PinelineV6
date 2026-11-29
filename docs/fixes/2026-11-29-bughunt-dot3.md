@@ -69,3 +69,37 @@ Chưa kiểm Windows / job thật. Cloud: 1080 → 1116 pass, 0 fail. **Cần re
 - F8: app Canva đã đăng ký redirect `:8802` → đặt `CANVA_REDIRECT_URI` hoặc đăng ký thêm URL của server instance.
 - A7: job cha có thể giữ ghế hàng chờ trong lúc ghép Full (trước báo lỗi giả rồi nhảy job kế).
 - E7: muốn xoá job đang giữ ghế (HOLD) → bấm Dừng trước.
+
+## Soát lại sau sửa (4 subagent chỉ đọc: 3 code-reviewer theo vùng + 1 bug-hunter lần luồng đầu-cuối)
+Mọi mục dưới đều đã mở code xác nhận; phần lớn có script tái hiện của agent. Cloud: 1116 → 1130 pass, 0 fail.
+
+| Mã review | Mức | Lỗi (do sửa trước gây ra / sửa chưa đúng) | Sửa |
+|---|---|---|---|
+| R1 / B1 | P1 | A4: worker hàng chờ, /translate, mark-done xoá cờ Dừng TRƯỚC claim → luồng cũ chạy tiếp | `_clear_stop` hoãn khi luồng cũ còn giữ claim; `_claim_stage` xoá cờ khi nhận được claim sau Dừng; hàng chờ gặp «lượt cũ chưa thoát» → `stopped` (không cộng chuỗi lỗi); mark-done 409 |
+| R2 / B2 | P1 | A4: hết 30 s cướp claim → luồng cũ còn sống nhả claim mới, 2 lượt cùng job | Bỏ cướp claim; quá hạn chỉ báo (log gợi ý restart) |
+| B3 | P1 | /translate: `_clear_stop` rồi mới kiểm Dừng → kiểm luôn False | Kiểm `_check_stopped` trước |
+| R3 / R4 / B5 | P1–P2 | Xoá job vừa Dừng (luồng cũ chưa thoát), xoá job cha khi part chạy, xoá part khi cha giữ ghế, «Xoá phim + thư mục» không chặn gì | `_delete_block_reason` (claim thô, tiến trình con, bước running thật, ghép Full nền, giữ ghế — job + mọi part + job cha) dùng cho `DELETE /api/jobs` và `/films/delete` |
+| B4 | P2 | Dừng job đang chờ trong hàng → tới lượt vẫn chạy | `stop_job` gỡ job khỏi hàng |
+| B6 | P2 | Ghép Full nền không tính là bận → heal / xoá chen vào | `_job_lineage_busy` xét `_SPLIT_MERGE_QUEUED` |
+| B7 | P2 | «Chạy» (/start) phim ≥ 3 h ASR cả phim trên job cha | `_needs_split_path` → đưa vào hàng chờ (đường auto-split) |
+| B8 | P2 | Job xong ngoài runner (ghép nền lúc khởi động…) không bao giờ tự đăng | `publish_on_done` ở nhánh «đã hoàn tất trước đó» và sau ghép nền |
+| B9 | P2 | Video quá dài bị từ chối → bản ghi kẹt đầu hàng đăng, chặn mọi video sau | Từ chối thì gỡ bản ghi |
+| B11 | P3 | ASR riêng phim dài: split / merge ASR không truyền work root | `work_root=WORK_ROOT` |
+| R5 (D5) | P2 | Hàng đăng ở data/ dùng chung mọi instance cùng cây → instance test xả hàng của v6 | Drain chỉ xử lý bản ghi có job trong work root của instance (`_own_record`) |
+| R6 (A7) | P3 | Dừng lúc đợi ghép Full → `failed` | → `stopped` |
+| R7 (A10) | P3 | Vòng park hàng chờ xoá cờ Dừng người dùng đặt cho 1 part | `_clear_stop(parts=True)` chỉ ở thao tác người dùng (Chạy, Chạy tự động, xếp hàng) |
+| R8 (A9) | P3 | `app/main._import_legacy` đổi work root không nạp lại hàng chờ | `_load()` |
+| R1 cfg | P1 | B6: key CHỈ có trong config.json (AGENT_BASE_URL/API_KEY, LLM_ENABLE_THINKING…) trả mặc định | `_legacy_cfg()` — key của config.json giữ giá trị như trước |
+| R2 split | P1 | C2: `round(kf, 3)` < PTS thật → -ss lùi 1 GOP (fps phân số) | `round(kf + 0.0005, 4)` |
+| R3 split | P2 | C2: MKV có B-frame vẫn lùi 1 GOP | Cắt 1 lượt bằng segment muxer (`_split_by_segment_muxer`), mốc thật = tổng thời lượng đo lại; lỗi → cắt từng part như cũ |
+| R4 | P2 | B7: «chỉ trả phần suy nghĩ» làm model chính bị bỏ 10 phút | Tính là lỗi của lô (`lot_specific`) |
+| R5 live | P2 | B1: `live_begin` chỉ có tác dụng với job đầu tiên sau khởi động | Luôn quan sát (`live_model(None)`) |
+| R6 nano | P2 | C3: tập ngắn — 1 đoạn lỗi làm hỏng cả ASR | Sàn `ASR_MAX_FAILED_SEC` (10 s) |
+| R7 400 | P3 | B2: 400 tài khoản / max_tokens bị coi lỗi của lô | Thêm mẫu vào `_MODEL_WIDE_400_RE` |
+| publish | P3 | D5 job đã đăng 1 kênh kẹt «uploading»; cờ Bỏ qua xoá sau khi UI đã hiện job; chữ ký D10 theo mtime (chép file → đăng trùng); `upload_error` cũ không xoá; file gộp dở khi ffmpeg quá hạn; `_keys("")`/URL bị realpath | Đã sửa từng chỗ (auto_publisher, hongguo_bridge, disk_library) |
+
+Còn lại (P3, chưa sửa — ghi để làm sau): đánh thức job park ngoài hàng chờ có thể cộng chuỗi lỗi khi job chưa chọn giọng
+(B10, nghi ngờ); lịch sử đăng ghi cả khi mọi phần đã đăng trước đó; khoá gộp F5 chưa bọc bước dọn tập của worker cũ;
+`/films/merge-parts` không đi qua `_SPLIT_MERGE_QUEUED`; `server_down` của Aurora dính cả lượt gọi; model llama có «/»
+không tiền tố `llama/` phụ thuộc llama trả lời trong 2 s.
+Lưu ý: một lần chạy pytest đã ghi `data/films.db` (file có trong git) — test nào đó dùng DB thật; đã khôi phục file.

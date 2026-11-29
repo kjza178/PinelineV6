@@ -253,6 +253,11 @@ def _queue_split_parent_merge_if_ready(parent_id: str, *, reason: str = "") -> d
             if res.get("ok"):
                 _ensure_parent_mux_merged_done(wd, len(sub_ids))
                 _split_wait_clear(wd)   # agentM 2026-11-13: parent hết chờ part
+                try:                    # review B8: ghép Full nền xong → đăng lên kênh đã gán (nếu có)
+                    from services import yt_publish
+                    yt_publish.publish_on_done(parent_id)
+                except Exception as e_pub:  # noqa: BLE001
+                    print(f"[auto-split-heal] {parent_id}: xếp đăng YouTube lỗi: {e_pub}", flush=True)
                 print(
                     f"[auto-split-heal] {parent_id}: Full OK "
                     f"{res.get('output_path')} ({res.get('size_mb')}MB)",
@@ -360,12 +365,19 @@ def _job_lineage_busy(job_id: str) -> str | None:
             return "auto_split"
     if job_id in _AUTO_SPLIT_ACTIVE:
         return "auto_split"
+    # review B6 (2026-11-29): ghép Full nền (không claim, không proc) → job cha đang bận (heal / xoá / chạy không chen)
+    with _SPLIT_MERGE_LOCK:
+        if job_id in _SPLIT_MERGE_QUEUED:
+            return "split_merge"
     return None
 
 
 def _claim_stage(job_id: str, stage: str, wait: float | None = None) -> bool:
     """Giữ chỗ trước khi submit thread — chống bấm 2-3 lần tạo nhiều task.
-    A4: job vừa Dừng mà luồng cũ chưa thoát → đợi tối đa `wait` (mặc định _CLAIM_WAIT_SEC) cho nó nhả claim."""
+    A4: job vừa Dừng mà luồng cũ chưa thoát → đợi tối đa `wait` (mặc định _CLAIM_WAIT_SEC) cho nó nhả claim.
+    Review 2026-11-29 (R1/R2): KHÔNG bao giờ cướp claim của luồng cũ (luồng cũ còn sống sẽ nhả mất claim mới và chạy
+    tiếp → 2 lượt cùng job). Cờ Dừng chỉ được xoá KHI claim mới thành công (luồng cũ đã thoát) — _clear_stop gọi trước
+    đó bị hoãn (xem _clear_stop)."""
     wait = _CLAIM_WAIT_SEC if wait is None else wait
     deadline = time.time() + max(0.0, wait)
     while True:
@@ -373,23 +385,34 @@ def _claim_stage(job_id: str, stage: str, wait: float | None = None) -> bool:
             mine = [k for k in _STAGE_BUSY if k[0] == job_id]
             t_stop = _STOPPING.get(job_id)
             if not mine:
-                _STOPPING.pop(job_id, None)
+                was_stopping = _STOPPING.pop(job_id, None) is not None
                 _STAGE_BUSY.add((job_id, stage))
-                return True
+                break
             if t_stop is None:
                 return False
-            if time.time() - t_stop >= _STOP_GRACE_SEC:
-                print(f"[stop] {job_id}: luồng cũ chưa nhả {sorted(s for _, s in mine)} sau "
-                      f"{time.time() - t_stop:.0f}s Dừng — bỏ claim cũ", flush=True)
-                for k in mine:
-                    _STAGE_BUSY.discard(k)
-                _STOPPING.pop(job_id, None)
-                _STAGE_BUSY.add((job_id, stage))
-                return True
         if time.time() >= deadline:
-            print(f"[stop] {job_id}: đang dừng, luồng cũ chưa thoát — chưa nhận lệnh mới", flush=True)
+            age = time.time() - t_stop
+            print(f"[stop] {job_id}: đang dừng, luồng cũ chưa thoát sau {age:.0f}s (giữ "
+                  f"{sorted(s for _, s in mine)}) — chưa nhận lệnh mới"
+                  + (" · kẹt lâu: restart server nếu không tự thoát" if age >= _STOP_GRACE_SEC else ""), flush=True)
             return False
         time.sleep(0.2)
+    if was_stopping:
+        # luồng cũ đã thoát hẳn → giờ mới an toàn xoá cờ Dừng cho lượt mới (lời gọi _clear_stop trước đó bị hoãn)
+        _clear_stop(job_id)
+    return True
+
+
+def _stop_pending_old_run(job_id: str) -> bool:
+    """R1: job vừa Dừng và luồng cũ CÒN giữ claim → chưa được xoá cờ Dừng (luồng cũ sẽ chạy tiếp)."""
+    with _STAGE_BUSY_LOCK:
+        return job_id in _STOPPING and any(k[0] == job_id for k in _STAGE_BUSY)
+
+
+def _job_claims_raw(job_id: str) -> list[str]:
+    """Claim THÔ của job (kể cả job đang dừng mà luồng cũ chưa thoát) — dùng cho thao tác phá huỷ (xoá)."""
+    with _STAGE_BUSY_LOCK:
+        return sorted(s for j, s in _STAGE_BUSY if j == job_id)
 
 
 def _release_stage(job_id: str, stage: str) -> None:
@@ -1145,16 +1168,22 @@ def _stop_job(job_id: str) -> None:
         pass
 
 
-def _clear_stop(job_id: str) -> None:
+def _clear_stop(job_id: str, parts: bool = False) -> None:
     """Xoá cờ Stop in-memory + file .stop (cả WORK_ROOT lẫn WORK_DIR của instance).
 
     Junction Z:\\…\\work ↔ D:\\…_work thường cùng inode, nhưng heal/UI đôi khi
     ghi một path — unlink cả hai tránh ghost `.stop` làm translate dừng sớm.
     """
+    if _stop_pending_old_run(job_id):
+        # Review R1 (2026-11-29): luồng cũ vừa bị Dừng còn đang thoát — xoá cờ lúc này làm nó chạy tiếp bước sau.
+        # Hoãn: _claim_stage xoá cờ khi lượt mới nhận được claim (luồng cũ đã thoát).
+        print(f"[stop] {job_id}: luồng cũ đang dừng — hoãn xoá cờ Dừng tới khi nó thoát", flush=True)
+        return
     _STOP_JOBS.discard(job_id)
     # A5/A10 (2026-11-29): chạy lại job cha auto-split → xoá cả cờ Dừng của part (trước: part từng Dừng giữ `.stop`
-    # mãi → bị bỏ qua, ghép Full lỗi)
-    if not _split_parent_id(job_id):
+    # mãi → bị bỏ qua, ghép Full lỗi). Review R7: chỉ khi NGƯỜI DÙNG chạy job cha (parts=True) — vòng hàng chờ thử lại
+    # job cha đang park không được xoá cờ Dừng người dùng đặt cho 1 part.
+    if parts and not _split_parent_id(job_id):
         for pid in _split_part_ids(job_id):
             _clear_stop(pid)
     for base in {WORK_ROOT, Path(os.getenv("WORK_DIR") or "work")}:
@@ -3413,6 +3442,10 @@ def api_queue_jobs_add(req: JobQueueReq):
     for jid in ids:
         if (WORK_ROOT / jid / "manifest.json").is_file() and not _job_any_busy(jid):
             _clear_system_park(WORK_ROOT / jid)
+            # R7: người dùng bấm Chạy job cha → gỡ cờ Dừng của các part (vòng hàng chờ chỉ gỡ cờ của chính job)
+            if not _split_parent_id(jid) and _split_part_ids(jid):
+                for pid in _split_part_ids(jid):
+                    _clear_stop(pid)
     # Trường client không gửi lấy theo config batch (không phải mặc định cứng voice_bgm/0.6/8M của model)
     # V6 F2: chụp opts lúc xếp hàng = trường gửi > queue_opts ghim của TỪNG job > config batch
     explicit = {**req.model_dump(exclude_unset=True, exclude={"job_ids", "skip_done", "opts"}),
@@ -4005,6 +4038,22 @@ async def create_local_job_upload(
     return {"ok": True, "job_ids": [job_id], "job_id": job_id, "count": 1, **info}
 
 
+def _needs_split_path(work_dir: Path) -> bool:
+    """B7: job cha đã có part, hoặc video ≥ MIN_SPLIT_HOURS mà chưa có asr.json (job thường, không phải part)."""
+    m = Manifest(work_dir)
+    if (m.data.get("request") or {}).get("parent_job_id"):
+        return False
+    if (m.data.get("split_info") or {}).get("sub_job_ids"):
+        return True
+    if (work_dir / "asr.json").exists():
+        return False
+    video = _find_video(work_dir)
+    if not video:
+        return False
+    from engines.split_parts import MIN_SPLIT_HOURS, probe_duration
+    return probe_duration(video) >= MIN_SPLIT_HOURS * 3600.0
+
+
 @app.post("/api/jobs/{job_id}/start")
 def start_job(job_id: str):
     """Chạy tự động các bước còn lại (download -> asr -> dịch) cho 1 job.
@@ -4023,9 +4072,21 @@ def start_job(job_id: str):
             {"error": f"job đang chạy bước '{busy}' — bấm Dừng hoặc đợi xong"},
             status_code=409,
         )
+    # review B7 (2026-11-29): phim dài (≥ MIN_SPLIT_HOURS) / job cha đã chia part → «Chạy» không được ASR cả phim
+    # trên job cha (tốn hàng giờ GPU, sau đó hàng chờ lại chia part làm lại). Đưa vào hàng chờ (đường auto-split).
+    try:
+        if _needs_split_path(work_dir):
+            _clear_stop(job_id, parts=True)
+            r = job_queue.queue_add([job_id], opts=job_opts.for_job(work_dir, {}, fill_voice=False), skip_done=True)
+            if r.get("paused") and job_id in (r.get("queue") or []):
+                job_queue.queue_resume()
+            return {"started": True, "queued": True,
+                    "note": "phim dài — chạy qua hàng chờ để tự chia part (ASR/dịch từng part)"}
+    except Exception as e_sp:  # noqa: BLE001
+        print(f"[start] {job_id}: kiểm phim dài lỗi: {e_sp} — chạy như thường", flush=True)
     if not _claim_stage(job_id, "__all__"):
         return JSONResponse({"error": "đã nhận lệnh trước đó — không gửi trùng"}, status_code=409)
-    _clear_stop(job_id)
+    _clear_stop(job_id, parts=True)   # R7: người dùng chạy job cha → gỡ cờ Dừng của part
 
     # Đánh dấu running NGAY — nhưng KHÔNG đè stage đã done (tránh UI báo
     # 'đang nhận diện' trong khi TTS đang chạy / ASR bị spawn lại).
@@ -4120,7 +4181,7 @@ def _run_stage(job_id: str, stage: str, target: str, force: bool,
 
             if dur >= 3.0 * 3600.0 and not is_subjob:
                 from engines.split_parts import split_job_to_subjobs, merge_subjob_asr_to_parent
-                sp_res = split_job_to_subjobs(job_id)
+                sp_res = split_job_to_subjobs(job_id, work_root=WORK_ROOT)
                 sub_ids = sp_res.get("sub_job_ids") or []
                 if sub_ids:
                     print(f"[stage asr] Video dài {dur/3600:.2f}h: tự động chạy ASR ({asr_eng}) theo {len(sub_ids)} part...", flush=True)
@@ -4135,7 +4196,7 @@ def _run_stage(job_id: str, stage: str, target: str, force: bool,
                         if _check_stopped(job_id):
                             raise _Stopped()
                         _run_stage(sid, "asr", target=target, force=force, engine=asr_eng)
-                    merge_subjob_asr_to_parent(job_id)
+                    merge_subjob_asr_to_parent(job_id, work_root=WORK_ROOT)
                     return
 
             _run_engine(_asr_script(asr_eng), work_dir, *(["--force"] if force else []))
@@ -4603,6 +4664,13 @@ def stop_job(job_id: str):
     if not (WORK_ROOT / job_id / "manifest.json").exists():
         return JSONResponse({"error": "not found"}, status_code=404)
     _stop_job(job_id)
+    # review B4 (2026-11-29): job đang CHỜ trong hàng → gỡ khỏi hàng (trước: tới lượt worker xoá cờ Dừng rồi chạy luôn)
+    try:
+        if job_id in (job_queue.queue_state().get("queue") or []):
+            job_queue.queue_remove([job_id])
+            print(f"[stop] {job_id}: gỡ khỏi hàng chờ", flush=True)
+    except Exception as e_q:  # noqa: BLE001
+        print(f"[stop] {job_id}: gỡ khỏi hàng chờ lỗi: {e_q}", flush=True)
     # Heal nhanh, không quét wmic (tránh API stop timeout khi ffmpeg vừa kill)
     try:
         partial = WORK_ROOT / job_id / "output.partial.mp4"
@@ -4633,6 +4701,10 @@ def mark_job_done(job_id: str, body: MarkDoneReq | None = None):
     if _job_in_pipeline(job_id):
         # thả claim __all__ + xoá cờ Stop khi pipeline đang chạy → stage thứ 2 chạy song song
         return JSONResponse({"error": "job đang chạy trong hàng đợi — Dừng trước rồi mới đánh dấu xong"},
+                            status_code=409)
+    if _stop_pending_old_run(job_id):
+        # review R1: luồng vừa Dừng chưa thoát — nhả claim + xoá cờ lúc này làm nó chạy tiếp
+        return JSONResponse({"error": "job vừa Dừng, luồng cũ chưa thoát hẳn — đợi vài giây rồi thử lại"},
                             status_code=409)
     m = Manifest(work_dir)
     # Nếu đang claim busy — thả để UI không kẹt
@@ -4950,7 +5022,7 @@ def run_all(job_id: str, req: "RunAllReq"):
         )
     if not _claim_stage(job_id, "__all__"):
         return JSONResponse({"error": "đã nhận Chạy tự động — không gửi trùng"}, status_code=409)
-    _clear_stop(job_id)
+    _clear_stop(job_id, parts=True)   # R7: người dùng chạy job cha → gỡ cờ Dừng của part
     # Chỉ mark bước CÒN THIẾU — không ép asr=running khi đã done
     early = "mux"
     try:
@@ -4990,6 +5062,14 @@ def _queue_run_one(job_id: str, opts: dict) -> tuple[str, str]:
     _heal_misattributed_fail(work_dir)
     _heal_stale_running(work_dir)
     if job_queue.is_wired_done(work_dir):
+        # review B8 (2026-11-29): job xong ngoài runner (ghép Full nền lúc khởi động, chạy tay…) → vẫn đăng lên kênh đã
+        # gán chưa đăng (publish_on_done bỏ qua kênh đã có link → không đăng trùng)
+        try:
+            from services import yt_publish
+            if yt_publish.publish_on_done(job_id):
+                return "done", "đã hoàn tất trước đó — đã xếp đăng YouTube lên kênh đã gán"
+        except Exception as e_pt:  # noqa: BLE001
+            print(f"[auto-publish] {job_id}: đăng theo kênh đã gán lỗi: {e_pt}", flush=True)
         return "done", "đã hoàn tất trước đó"
 
     # V6 F2: opts hàng chờ (tường minh cho lần chạy này) > queue_opts ghim > config batch (core.job_opts)
@@ -5025,6 +5105,9 @@ def _queue_run_one(job_id: str, opts: dict) -> tuple[str, str]:
             return "failed", f"job đang chạy bước '{busy}'"
 
     if not _claim_stage(job_id, "__all__"):
+        if _stop_pending_old_run(job_id):
+            # review R1: lượt cũ vừa Dừng chưa thoát — không phải lỗi của job (không cộng chuỗi lỗi liên tiếp)
+            return "stopped", "lượt cũ vừa Dừng chưa thoát hẳn — đợi vài giây rồi bấm Chạy lại"
         return "failed", "job đã được tiến trình khác nhận"
 
     use_ocr = opts["ocr"]
@@ -5187,6 +5270,8 @@ def _queue_run_one(job_id: str, opts: dict) -> tuple[str, str]:
         # A7 (2026-11-29): job cha đủ part mà bước ghép Full đang chạy NỀN (_SPLIT_MERGE_QUEUED / auto-split) → đợi ghép
         # xong rồi mới kết luận. Trước: báo «mọi part đã xong nhưng ghép bản Full lỗi» giả trong lúc đang ghép.
         _wait_split_merge(job_id, work_dir)
+        if job_id in _STOP_JOBS:              # review R6: Dừng trong lúc đợi ghép → «stopped», không «failed»
+            return _ended("stopped", "đã dừng")
         # Parent sau auto-split+merge: merge đánh done đủ stage → is_wired_done.
         # Nếu chỉ mux/output xong (bản cũ) thì heal các stage còn thiếu rồi coi là done.
         if not job_queue.is_wired_done(work_dir):
@@ -6904,8 +6989,9 @@ def retranslate_job(job_id: str, req: TranslateReq, request: Request = None):
         try:
             # Clear lại ngay trước khi worker thật sự chạy (sau xếp hàng GPU),
             # phòng .stop xuất hiện trong lúc chờ queue.
-            _clear_stop(job_id)
-            if job_id in _STOP_JOBS:
+            # review B3 (2026-11-29): trước _clear_stop rồi mới kiểm → kiểm luôn False (Dừng lúc chờ GPU bị bỏ qua).
+            # Kiểm TRƯỚC; route đã xoá cờ cũ lúc nhận lệnh, nên cờ còn ở đây = người dùng Dừng trong lúc chờ.
+            if _check_stopped(job_id):
                 print(f"[translate] {job_id}: đã DỪNG — bỏ qua worker", flush=True)
                 try:
                     m_stop = Manifest(work_dir)
@@ -7105,6 +7191,42 @@ def job_file(job_id: str, path: str):
     return FileResponse(str(target), filename=target.name)
 
 
+def _delete_block_reason(job_id: str) -> str | None:
+    """E7 + review R3/R4/B5 (2026-11-29): lý do KHÔNG được xoá thư mục job (None = xoá được). Kiểm job + mọi part
+    `<job>_pNN` + job cha (khi xoá 1 part): claim THÔ (kể cả job vừa Dừng mà luồng cũ chưa thoát), tiến trình con còn
+    sống, bước running thật (heal «running» cũ trước), ghép Full nền, giữ ghế hàng chờ. Job đang CHỜ trong hàng thì
+    người gọi tự gỡ khỏi hàng."""
+    import core.film_db as _fdb
+    ids = [d.name for d in _fdb.job_dirs_with_parts(WORK_ROOT, job_id)] or [job_id]
+    parent = _split_parent_id(job_id)
+    cur = job_queue.queue_state().get("current")
+    for jid in ids:
+        if cur and cur in (jid, parent):
+            return f"«{jid}» đang giữ ghế hàng chờ (đang chạy / HOLD / chờ soát) — bấm Dừng trước rồi mới xoá"
+        claims = _job_claims_raw(jid)
+        if claims:
+            extra = " — vừa Dừng, đợi luồng cũ thoát" if jid in _STOPPING else " — bấm Dừng trước"
+            return f"«{jid}» đang chạy bước {', '.join(claims)}{extra}"
+        busy = _job_lineage_busy(jid)
+        if busy:
+            return f"«{jid}» đang bận ({busy}) — đợi xong hoặc bấm Dừng"
+        try:
+            if _job_proc_alive(jid):
+                return f"«{jid}» còn tiến trình con đang chạy — bấm Dừng trước"
+        except Exception as e_p:  # noqa: BLE001
+            print(f"[delete] dò tiến trình {jid} lỗi: {e_p}", flush=True)
+        wd = WORK_ROOT / jid
+        if (wd / "manifest.json").is_file() and _manifest_running(wd):
+            try:
+                _heal_stale_running(wd)       # «running» cũ không còn tiến trình → không chặn xoá
+            except Exception as e_h:  # noqa: BLE001
+                print(f"[delete] heal {jid} lỗi: {e_h}", flush=True)
+            st = _manifest_running(wd)
+            if st:
+                return f"«{jid}» đang chạy bước {st} — bấm Dừng trước"
+    return None
+
+
 @app.delete("/api/jobs/{job_id}")
 def delete_job(job_id: str):
     """Xoá 1 job = xoá cả thư mục work/<job_id>/ (video, audio, manifest...).
@@ -7117,20 +7239,11 @@ def delete_job(job_id: str):
     # chặn path traversal: work_dir phải là con trực tiếp của root
     if work_dir.parent != root or not work_dir.is_dir():
         return JSONResponse({"error": "not found"}, status_code=404)
-    # E7 (2026-11-29): job đang chạy / đang giữ ghế hàng chờ (HOLD, chờ soát) → không xoá (luồng hàng chờ ghi lại
-    # manifest vào thư mục đã xoá); job đang CHỜ trong hàng → gỡ khỏi hàng trước khi xoá (trước: hàng chờ giữ id ma).
-    busy = _job_lineage_busy(job_id)
-    if not busy and _manifest_running(work_dir):
-        try:
-            _heal_stale_running(work_dir)       # «running» cũ không còn tiến trình → không chặn xoá
-        except Exception as e_h:  # noqa: BLE001
-            print(f"[delete] heal {job_id} lỗi: {e_h}", flush=True)
-        busy = _manifest_running(work_dir)
-    if busy or job_queue.queue_state().get("current") == job_id:
-        return JSONResponse({"error": f"job đang chạy / đang giữ ghế hàng chờ ({busy or 'giữ ghế'}) — bấm Dừng trước "
-                                      "rồi mới xoá"}, status_code=409)
     import core.film_db as _fdb
     dirs = _fdb.job_dirs_with_parts(WORK_ROOT, job_id)      # 2026-11-27: kèm part auto-split <job>_pNN
+    why = _delete_block_reason(job_id)
+    if why:
+        return JSONResponse({"error": why}, status_code=409)
     try:
         in_q = [j for j in [job_id] + [d.name for d in dirs] if j in (job_queue.queue_state().get("queue") or [])]
         if in_q:
@@ -7551,7 +7664,9 @@ def _startup_split_merge_heal():
 
 @app.on_event("startup")
 def _resume_publish_queue():
-    """D5 (2026-11-29): hàng đăng YouTube còn bản ghi sau restart → chạy tiếp (đợi 30 s cho server lên hẳn)."""
+    """D5 (2026-11-29): hàng đăng YouTube còn bản ghi sau restart → chạy tiếp (đợi 30 s cho server lên hẳn).
+    Review R5: data/auto_publish_queue.json dùng chung mọi instance CÙNG CÂY → luồng drain chỉ xử lý bản ghi có job
+    trong work root của instance này (auto_publisher._own_record); bản ghi instance khác giữ nguyên."""
     if _UNDER_PYTEST:
         return
 

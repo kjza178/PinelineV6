@@ -169,3 +169,19 @@ def test_d10_rerender_drops_old_part_links(tmp_path, monkeypatch):
     assert sent == ["p1", "p2"] and r["part_urls"] == ["u/p1", "u/p2"]     # trước: giữ old1, chỉ đăng p2
     cur = json.loads((wd / "manifest.json").read_text(encoding="utf-8"))["yt_upload_parts"]["chA"]
     assert cur["_sig"] == "new" and cur["1"] == "u/p1"
+
+
+def test_b9_oversized_refusal_dequeues(pub, monkeypatch):
+    monkeypatch.setattr(ap, "_oversized_youtube_reasons", lambda *a, **k: ["> 12 h"])
+    monkeypatch.setattr(ap.film_db, "get", lambda j: {})
+    ap._enqueue_job_record("J1", account_id="chB")
+    r = ap.publish_job("J1", account_id="chB")
+    assert r.get("refused_oversized") and ap._read_publish_queue() == []     # trước: kẹt items[0] mãi
+
+
+def test_r5_drain_skips_other_instance_records(pub):
+    ap._enqueue_job_record("KHAC", account_id="chB")       # job của instance khác (không có trong work root này)
+    ap._enqueue_job_record("J1", account_id="chB")
+    ap._drain_publish_queue_loop()
+    assert [c[0] for c in pub] == ["J1"]
+    assert [it["job_id"] for it in ap._read_publish_queue()] == ["KHAC"]   # giữ nguyên cho instance kia

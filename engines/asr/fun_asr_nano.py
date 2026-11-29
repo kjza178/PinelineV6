@@ -242,6 +242,14 @@ def _max_failed_ratio() -> float:
         return 0.02
 
 
+def _max_failed_sec() -> float:
+    """Review R6: sàn tuyệt đối (giây thoại) — tập ngắn 1–3 phút: 2% chỉ ~2 s → 1 đoạn lỗi đã làm hỏng cả ASR."""
+    try:
+        return max(0.0, float(os.environ.get("ASR_MAX_FAILED_SEC", "10") or 10))
+    except ValueError:
+        return 10.0
+
+
 def _call_retry(fn, what: str, retries: int = 1):
     """C3 (2026-11-29): gọi model, lỗi thì thử lại (OOM → dọn VRAM trước). Hết lượt → ném lỗi ra ngoài
     (trước: nuốt lỗi → mất câu mà ASR vẫn «xong»)."""
@@ -409,7 +417,7 @@ def _vad_slice_asr(
                 # C3: không nuốt im — ghi lại, quá ngưỡng thì cả bước ASR lỗi (không «xong» với bản thiếu câu)
                 failed.append((st, en, f"{type(e).__name__}: {e}"))
                 lost = sum(b - a for a, b, _ in failed)
-                if _is_oom(e) or lost / speech_total > _max_failed_ratio():
+                if _is_oom(e) or lost > max(_max_failed_ratio() * speech_total, _max_failed_sec()):
                     raise RuntimeError(
                         f"Fun-ASR-Nano: {len(failed)} đoạn lỗi ({lost:.0f}s thoại / {speech_total:.0f}s"
                         f"{', hết VRAM' if _is_oom(e) else ''}); lỗi cuối @{st:.0f}s: {e}"

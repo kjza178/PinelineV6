@@ -31,6 +31,7 @@ def _ranges(n):
 
 
 def test_one_bad_slice_over_threshold_raises(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASR_MAX_FAILED_SEC", "0")
     wav = _wav(tmp_path)
     monkeypatch.setattr(fn, "_vad_ranges_chunked", lambda *a, **k: _ranges(10))
     # lỗi cả 2 lần thử của đoạn 3 → 1/10 thoại mất > 2% → lỗi
@@ -80,3 +81,12 @@ def test_vad_chunk_fail_raises(tmp_path):
 
     with pytest.raises(RuntimeError, match="VAD lỗi"):
         fn._vad_ranges_chunked(_VAD(), wav, 600.0, chunk_s=200.0)
+
+
+def test_short_film_one_bad_slice_tolerated(tmp_path, monkeypatch):
+    """Review R6: tập ngắn — 1 đoạn 3 s lỗi (< sàn ASR_MAX_FAILED_SEC=10 s) không làm hỏng cả ASR."""
+    monkeypatch.delenv("ASR_MAX_FAILED_SEC", raising=False)
+    wav = _wav(tmp_path)
+    monkeypatch.setattr(fn, "_vad_ranges_chunked", lambda *a, **k: _ranges(10))
+    out = fn._vad_slice_asr(_ASR(fail_at={3, 4}), None, wav)
+    assert len(out) == 9

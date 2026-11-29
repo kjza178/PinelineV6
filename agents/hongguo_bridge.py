@@ -2378,6 +2378,7 @@ def _merge_series_copy(folder: Path, on_pct: Callable[[float], None] | None = No
                "-c", "copy", "-f", "mp4", "-movflags", "+faststart", str(partial)]
         r = _run_ff(cmd)
         if r.returncode != 0 or not partial.exists():
+            partial.unlink(missing_ok=True)       # review R10: file dở (timeout / lỗi) không nằm lại thư mục phim
             return {"ok": False, "error": f"concat: {(r.stderr or r.stdout or '')[-300:] or r.returncode}"}
         if out_path.exists():
             out_path.unlink()
@@ -2495,6 +2496,7 @@ def _merge_series_normalized(
         ]
         r = _run_ff(cmd)
         if r.returncode != 0 or not partial.exists():
+            partial.unlink(missing_ok=True)       # review R10
             err = (r.stderr or r.stdout or "")[-300:]
             return {"ok": False, "error": f"concat: {err or r.returncode}"}
         if out_path.exists():

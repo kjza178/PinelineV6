@@ -1,6 +1,12 @@
 # CHANGELOG — V6
 
 ## 2026-11-29
+- **Soát lại sau sửa đợt 2–3** (4 subagent; `docs/fixes/2026-11-29-bughunt-dot3.md` mục «Soát lại»). **Cần restart server
+  + sidecar.** Dừng rồi Chạy lại: lượt mới đợi lượt cũ thoát hẳn, không còn chạy chồng / mất Dừng; không xoá được job
+  đang chạy, vừa Dừng, đang ghép Full hay part đang bận; «Chạy» phim ≥ 3 h đi đường tự chia part; job xong ngoài hàng
+  chờ vẫn tự đăng kênh đã gán; video quá dài không chặn hàng đăng; hàng đăng không xả bản ghi của instance khác; key chỉ
+  có trong config.json (Trợ lý AI) đọc lại được; chia part cắt đúng keyframe cả với fps phân số và MKV; tập ngắn không
+  hỏng ASR vì 1 đoạn lỗi.
 - **Sửa đợt 3 sau soát lỗi** (37 lỗi P2/P3 — `docs/fixes/2026-11-29-bughunt-dot3.md`). **Cần restart server + sidecar.**
   - Hàng chờ: job cha đợi ghép Full xong mới báo (A7); bấm Chạy job đã trong hàng gỡ tạm dừng (A8); không giữ hàng
     chờ của cây khác (A9); mọi thay đổi hàng chờ cập nhật UI (E6); không xoá job đang giữ ghế, xoá thì gỡ khỏi hàng (E7).

@@ -40,6 +40,9 @@ def _norm(p: str | Path) -> str:
 def _keys(p: str | Path) -> set[str]:
     """F7 (2026-11-29): khoá so «đã làm» — đường thô VÀ đường thật (qua junction / ổ mạng / symlink). Trước: job lưu
     orig_path thô, quét thư viện thấy đường khác (Hongguo 2 báo đường thật) → phim đã làm vẫn hiện «sẵn sàng»."""
+    if not str(p or "").strip() or "://" in str(p):
+        # review R2/R3: rỗng (normpath → ".", realpath → cwd) / URL (job từ link) → chỉ khoá thô, không realpath
+        return {_norm(p)} if str(p or "").strip() else set()
     raw = _norm(p)
     out = {raw} if raw else set()
     try:

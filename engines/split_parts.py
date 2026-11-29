@@ -205,7 +205,9 @@ def snap_to_keyframe(video_path: str | Path, t: float, lookback_s: float = 60.0)
         print(f"[split_parts] không dò được keyframe ≤ {t:.1f}s (rc={r.returncode}, "
               f"{(r.stderr or '')[:200]})", flush=True)
         return None
-    return round(max(cand), 3)
+    # review R2 (2026-11-29): KHÔNG làm tròn xuống — 100.18342 → 100.183 < PTS thật → -ss nhảy về keyframe TRƯỚC (lặp
+    # nguyên 1 GOP). Cộng 0,5 ms (< 1 khung) rồi làm tròn 4 số: luôn ≥ keyframe, -ss dừng đúng keyframe này.
+    return round(max(cand) + 0.0005, 4)
 
 
 def compute_smart_plan(video_path: str | Path, target_hours: float = DEFAULT_TARGET_HOURS) -> list[dict]:
@@ -256,6 +258,52 @@ def compute_smart_plan(video_path: str | Path, target_hours: float = DEFAULT_TAR
     return plan
 
 
+def _split_by_segment_muxer(video_path: Path, out_dir: Path, plan: list[dict], prefix: str) -> list[dict] | None:
+    """Review R3 (2026-11-29): cắt MỘT lượt bằng segment muxer (-c copy, cắt tại keyframe ≥ mốc) — đúng mọi container.
+    `-ss <keyframe>` từng part vẫn lùi 1 GOP với MKV có B-frame (ffmpeg trừ độ trễ khung khỏi -ss). Mốc thật mỗi part =
+    tổng thời lượng các phần trước (đo lại bằng ffprobe) → start/end/duration của plan đúng với file đã cắt.
+    Trả None (người gọi lùi về cắt từng part) khi lỗi / số phần không khớp. Hết ổ → DiskFullError."""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    n = len(plan)
+    tmp = out_dir / ".seg_tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+    times = ",".join(f"{float(it['start']):.4f}" for it in plan[1:])
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(video_path),
+           "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-f", "segment", "-segment_times", times,
+           "-reset_timestamps", "1", "-segment_format", "mp4", "-segment_format_options", "movflags=+faststart",
+           "-avoid_negative_ts", "make_zero", str(tmp / "seg_%03d.mp4")]
+    print(f"[split_parts] Cắt {n} part một lượt (segment muxer, mốc {times})…", flush=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
+    segs = sorted(tmp.glob("seg_*.mp4"))
+    err = (r.stderr or "") + "\n" + (r.stdout or "")
+    if r.returncode != 0 or len(segs) != n or any(x.stat().st_size < 1000 for x in segs):
+        shutil.rmtree(tmp, ignore_errors=True)
+        if _is_disk_full_text(err):
+            raise DiskFullError(f"ffmpeg segment hết ổ (ENOSPC): {(r.stderr or '')[:300]}")
+        print(f"[split_parts] segment muxer không dùng được (rc={r.returncode}, {len(segs)}/{n} phần: "
+              f"{(r.stderr or '')[:200]}) → cắt từng part", flush=True)
+        return None
+    out: list[dict] = []
+    t = 0.0
+    total = probe_duration(video_path)
+    for i, (item, sp) in enumerate(zip(plan, segs)):
+        k, total_k = item["part"], item["total_parts"]
+        dst = out_dir / f"{prefix}_{k:02d}_of_{total_k:02d}.mp4"
+        _unlink_quiet(dst)
+        sp.replace(dst)
+        d = probe_duration(dst)
+        st = round(t, 3)
+        en = round(total if i == n - 1 and total > 0 else t + d, 3)
+        if abs(st - float(item["start"])) > 0.5:
+            print(f"[split_parts] Part {k}: mốc thật {st:.2f}s (plan {float(item['start']):.2f}s)", flush=True)
+        out.append({**item, "start": st, "end": en, "duration": round(en - st, 3), "file": str(dst),
+                    "size_mb": round(dst.stat().st_size / 1e6, 1), "cut": "segment"})
+        t += d
+    shutil.rmtree(tmp, ignore_errors=True)
+    return out
+
+
 def split_video_to_parts(
     video_path: str | Path,
     out_dir: str | Path,
@@ -285,6 +333,10 @@ def split_video_to_parts(
         )
 
     results = []
+    seg = _split_by_segment_muxer(video_path, out_dir, plan, prefix) if len(plan) > 1 else None
+    if seg is not None:
+        results = seg
+        plan = []          # đã cắt xong bằng segment muxer → bỏ vòng cắt từng part
     try:
         for item in plan:
             k = item["part"]

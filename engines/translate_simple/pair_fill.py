@@ -114,7 +114,7 @@ def run(rows: list[dict], pv: PlanView, *, model: str | None, conf_review: float
         # port lỗi V2 11-22 (model-route-sticky / simple-gate-qa-full): model chính hỏng → chuỗi dự phòng (model dự
         # phòng → AI máy); model đã bị đánh dấu hỏng trong lượt này thì bỏ qua luôn.
         # B12 (2026-11-29): model=None (SIMPLE_PAIR_FILL_MODEL trống) → trước bị lọc mất, chỉ còn chuỗi dự phòng.
-        # None = model Soát & dịch (SIMPLE_MODEL) — cùng nghĩa với chat(model=None) cũ nhưng giữ được thứ tự chính → dự phòng.
+        # None = model Soát & dịch (SIMPLE_MODEL) rồi chuỗi dự phòng (chat(model=None) cũ dùng LLM_MODEL — hiếm khi đúng ý).
         model = model or cfg.review_model() or None
         tries = [m for m in [model] + cfg.fallback_models(model) if m and not _sr._is_dead(m)] or [model]
         out, last = None, None

@@ -36,3 +36,13 @@ def test_b11_concurrent_saves_keep_all_keys(tmp_path, monkeypatch):
         t.join()
     data = json.loads((tmp_path / "pineline.config.json").read_text(encoding="utf-8"))
     assert all(data.get(f"K{i}") == str(i) for i in range(20))
+
+
+def test_review_r1_key_only_in_config_json_kept(tmp_path, monkeypatch):
+    """Review R1: key chỉ có trong config.json (vd AGENT_BASE_URL) vẫn đọc được sau inject_env."""
+    _setup(tmp_path, monkeypatch, {"SIMPLE_MODEL": "a"})
+    (tmp_path / "config.json").write_text(json.dumps({"AGENT_BASE_URL": "http://x/v1"}), encoding="utf-8")
+    monkeypatch.setenv("AGENT_BASE_URL", "x")
+    monkeypatch.delenv("AGENT_BASE_URL")
+    config.inject_env()
+    assert config.get("AGENT_BASE_URL") == "http://x/v1"

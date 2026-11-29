@@ -168,11 +168,28 @@ def delete_films(payload: Dict[str, Any] = Body(...), req: Request = None):
         busy = [j for j in (job_ids or []) if _ap.is_job_uploading(str(j))]
     except Exception as e:  # noqa: BLE001
         print(f"[films] kiểm job đang đăng lỗi: {e}", flush=True)
+    if delete_work:
+        # review B5 (2026-11-29): xoá phim KÈM thư mục work → cùng chặn như DELETE /api/jobs (đang chạy / giữ ghế / vừa
+        # Dừng / ghép Full nền / part bận). Trước: rmtree job đang render → engine ghi lại thành job ma.
+        srv = sys.modules.get("server")
+        why_fn = getattr(srv, "_delete_block_reason", None) if srv else None
+        if why_fn is not None:
+            for j in list(job_ids or []):
+                if j in busy:
+                    continue
+                try:
+                    why = why_fn(str(j))
+                except Exception as e:  # noqa: BLE001
+                    why = f"không kiểm được trạng thái job: {e}"
+                if why:
+                    print(f"[films] không xoá {j}: {why}", flush=True)
+                    busy.append(j)
     if busy:
         job_ids = [j for j in job_ids if j not in busy]
         if not job_ids:
-            return JSONResponse({"ok": False, "error": "phim đang đăng YouTube — bấm «Bỏ qua video đang đăng» hoặc "
-                                                       "đợi xong rồi xoá", "skipped_uploading": busy}, status_code=409)
+            return JSONResponse({"ok": False, "error": "phim đang đăng YouTube / job đang chạy — Dừng (hoặc «Bỏ qua video "
+                                                       "đang đăng») rồi đợi xong mới xoá", "skipped_uploading": busy},
+                                status_code=409)
     if job_ids and req:
         base = _get_base_url(req)
         try:

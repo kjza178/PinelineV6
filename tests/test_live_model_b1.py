@@ -22,3 +22,12 @@ def test_pinned_fallback_never_switched(monkeypatch):
     _set(monkeypatch, "A")      # đổi lại → bảng đổi có {B: A}
     assert cfg.live_model("B") == "A"           # B gọi như model chính cũ → đổi theo Cài đặt
     assert cfg.live_model("B", pinned=True) == "B"   # B gọi có chủ đích (vá bằng dự phòng) → giữ
+
+
+def test_review_r5_second_job_in_same_process(monkeypatch):
+    _set(monkeypatch, "A")
+    cfg.live_begin()                 # job 1
+    _set(monkeypatch, "B")
+    cfg.live_begin()                 # job 2 khởi động với B (cùng tiến trình server)
+    _set(monkeypatch, "C")           # đổi trong lúc job 2 dựng plan
+    assert cfg.live_model("B") == "C"
