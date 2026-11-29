@@ -1,9 +1,0 @@
-{
-  "enabled": true,
-  "privacy": "unlisted",
-  "schedule_hours": 0.0,
-  "generate_ai_thumb": true,
-  "include_poster_in_thumb": true,
-  "account_id": "default",
-  "category_id": "24"
-}
