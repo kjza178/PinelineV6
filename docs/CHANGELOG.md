@@ -1,6 +1,20 @@
 # CHANGELOG — V6
 
 ## 2026-11-29
+- **Sửa đợt 2 sau soát lỗi** (`docs/fixes/2026-11-29-bughunt-dot2.md`). **Cần restart server.**
+  - C3 Fun-ASR-Nano không còn nuốt lỗi từng đoạn: thử lại (hết VRAM → dọn VRAM), mất > 2% thoại
+    (`ASR_MAX_FAILED_RATIO`) / hết VRAM / lỗi VAD → bước ASR lỗi thay vì «xong» thiếu câu.
+  - C2 chia part phim dài: mốc cắt dời về keyframe → bản Full không lặp vài giây ở chỗ nối, mốc ASR part sau đúng.
+  - B1 đổi model Soát & dịch khi job đang chạy có hiệu lực ngay lô sau; vá bằng dự phòng không bị đổi ngầm.
+  - B2 một lô bị từ chối (kiểm duyệt / quá lớn / vượt ngữ cảnh) chỉ lô đó đi dự phòng, model chính không bị bỏ 10 phút.
+  - B3 dự phòng sang AI trên máy: không gửi cả phim (`SIMPLE_LOCAL_PREFIX_TOKENS`, 6000), giới hạn request đồng thời.
+  - A3 chạy job từ link: giữ claim tới khi ASR+dịch xong (không còn dịch chồng). A4 Dừng rồi Chạy ngay: lượt mới đợi
+    luồng cũ thoát (≤ 10 s, `STOP_CLAIM_WAIT_SEC`; treo > 30 s `STOP_GRACE_SEC` thì bỏ claim cũ). A5/A10 Dừng job cha
+    dừng cả part; chạy lại job cha xoá cờ Dừng của part.
+  - C5 engine con bị kill cả cây (Demucs/ffmpeg cháu không còn giữ VRAM). C7 Demucs có lại % tiến độ.
+  - F1 gộp tập qua đường cũ (feeder, Trợ lý AI) kiểm tập trước — thiếu/hỏng thì không gộp, không dọn tập lẻ.
+  - D5 restart giữa lúc đăng YouTube → khởi động chạy tiếp hàng đăng. D9 «Bỏ qua video đang đăng» có tác dụng ở mọi
+    bước (sinh tiêu đề, cắt phần, giữa 2 phần).
 - **Sửa đợt 1 sau soát lỗi** (`docs/reviews/2026-11-29-bughunt.md`). **Cần restart server.**
   - D1–D4 **đăng YouTube trùng / nhầm kênh**: `publish_job` ghi bản ghi hàng đăng kèm kênh (trước thiếu → đăng lần 2 lên
     kênh mặc định); đã đăng ĐÚNG kênh thì không bao giờ đăng lại (kể cả force); vòng quét 60 s không tự đăng job đã gán
