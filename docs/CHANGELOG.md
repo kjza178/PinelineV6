@@ -1,6 +1,21 @@
 # CHANGELOG — V6
 
 ## 2026-11-29
+- **Sửa đợt 1 sau soát lỗi** (`docs/reviews/2026-11-29-bughunt.md`). **Cần restart server.**
+  - D1–D4 **đăng YouTube trùng / nhầm kênh**: `publish_job` ghi bản ghi hàng đăng kèm kênh (trước thiếu → đăng lần 2 lên
+    kênh mặc định); đã đăng ĐÚNG kênh thì không bao giờ đăng lại (kể cả force); vòng quét 60 s không tự đăng job đã gán
+    kênh và giao hàng đăng cho luồng drain (giữ kênh / chế độ / hẹn giờ); hết hạn mức → nghỉ 3 giờ
+    (`YT_QUOTA_COOLDOWN_SEC`), đăng tay vẫn thử ngay.
+  - A1 **gốc «job xong vẫn báo đang chạy»**: hook cập nhật danh sách áp bản manifest TRÊN ĐĨA (hai lần ghi lệch thứ tự
+    không còn để lại «running» cũ); watcher so (mtime_ns, size) và đọc lại file vừa đổi < 2 s (Windows mtime thô);
+    quét heal đồng bộ lại danh sách khi đĩa không còn running.
+  - A2 job HOLD / chờ soát hiện «đang chạy»: lượt chạy kết thúc «held» / «stopped» trả bước đánh running đầu lượt về Chờ.
+  - A11 Dừng job tải từ link rồi chạy lại → tải thoát ngay, kẹt: `_clear_stop` xoá cả cờ dừng của module tải.
+  - C1 FireRed lỗi giữa chừng → «Tiếp tục» đánh ASR xong với bản dở: nay chạy lại ASR (không tách giọng lại).
+  - A6/C9 ghép bản Full ghi file tạm rồi thay nguyên tử; output.mp4 của job cha chỉ tính «Full» khi `split_info.status
+    = merged`; ghép lỗi không còn xoá mất bản cũ.
+  - D7 «Kiểm» / «Kiểm bản quyền tất cả» luôn lỗi 500: thêm `check_block.check_jobs / check_all`.
+  - E1 Phim chờ làm: máy chưa có thư mục thư viện → hiện lại ô «Dùng thư mục này».
 - **Video dài hơn 12 giờ tự chia phần khi đăng YouTube** (YouTube không nhận video > 12 h / > 256 GB). Trước: tự đăng
   TỪ CHỐI file > 11,5 h. Nay (`services/yt_split.py`, mặc định bật): file dài hơn `YT_SPLIT_MAX_HOURS` (11,5) → cắt N
   phần đều nhau (mốc dời về khoảng lặng gần nhất ±90 s), cắt không nén lại (`-c copy`, phần có thể chồng vài giây,

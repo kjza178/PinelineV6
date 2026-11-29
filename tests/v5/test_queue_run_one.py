@@ -190,3 +190,25 @@ def test_incomplete_output_returns_detail(tmp_path, monkeypatch):
     result = server._queue_run_one("job-1", {})
 
     assert result == ("failed", "pipeline kết thúc nhưng output chưa hoàn chỉnh")
+
+
+def test_held_end_returns_early_stage_to_pending(tmp_path, monkeypatch):
+    """bughunt 2026-11-29 A2: lượt kết thúc «held» (HOLD chờ duyệt) không để bước `early` treo running
+    (trước: danh sách hiện «Đang chạy» suốt lúc job chờ duyệt)."""
+    work_dir = _job(tmp_path, voice="saved-voice")
+    video = work_dir / "source.mp4"
+    video.write_bytes(b"video")
+    _prepare_claimed_runner(monkeypatch, video=video)
+    monkeypatch.setattr(server, "_next_incomplete_stage", lambda _wd: "tts")
+    monkeypatch.setattr(server, "_gpu", _SyncExecutor())
+
+    def gate_hold(*_a, **_k):
+        from state import job_state as js
+        js.mutate(work_dir, lambda d: d.setdefault("agent", {}).update(held_at="qa_brain"))
+    monkeypatch.setattr(server, "_auto_gpu", gate_hold)
+    status, _ = server._queue_run_one("job-1", {})
+    data = json.loads((work_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert status == "held"
+    assert data["stages"]["tts"]["status"] == "pending"
+    from state.index import summarize
+    assert summarize("job-1", data)["status"] != "running"

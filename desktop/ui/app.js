@@ -1927,7 +1927,14 @@ function fmtSize(b) { const n = Number(b) || 0; return n >= 1e9 ? (n / 1e9).toFi
 async function loadDisk(fresh = false) {
   const grid = $("#disk-grid");
   if (!disk) grid.innerHTML = '<p class="note">Đang đọc thư viện…</p>';
-  try { disk = await api("GET", "/api/v6/disk-library" + (fresh ? "?fresh=1" : "")); } catch (e) {
+  // fix 2026-11-29 (bughunt E1): backend trả HTTP 200 {ok:false, missing_dir, error} khi thiếu thư mục; api() coi
+  // mọi `error` là lỗi → trước rơi vào catch, KHÔNG bao giờ hiện ô «Dùng thư mục này». Đọc thẳng, tự xét ok.
+  try {
+    const r = await fetch("/api/v6/disk-library" + (fresh ? "?fresh=1" : ""));
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d) throw new Error((d && (d.error || d.detail)) || `HTTP ${r.status}`);
+    disk = d;
+  } catch (e) {
     grid.innerHTML = `<p class="note">Không đọc được thư viện: ${esc(e.message)}</p>`; return;
   }
   $("#disk-foot").textContent = disk.source === "hongguo2"

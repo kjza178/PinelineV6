@@ -348,3 +348,29 @@ def check_film_by_job(job_id: str) -> dict[str, Any]:
         "yt_url": yt_url,
         **res,
     }
+
+
+# fix 2026-11-29 (bughunt D7): route /films/check-block và /films/check-block-all gọi 2 hàm này nhưng chúng CHƯA TỪNG
+# tồn tại → nút «Kiểm» / «Kiểm bản quyền tất cả» luôn lỗi 500. Kết quả: list[{job_id, status, reason, …}].
+def check_jobs(job_ids: list[str]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for jid in [str(j).strip() for j in job_ids or [] if str(j).strip()]:
+        try:
+            r = check_film_by_job(jid)
+        except Exception as e:  # noqa: BLE001 — 1 phim lỗi không làm hỏng cả lượt
+            print(f"[check_block] {jid}: {e}", flush=True)
+            r = {"ok": False, "job_id": jid, "error": str(e)}
+        if not r.get("ok"):
+            r = {**r, "status": r.get("status") or "error", "reason": r.get("reason") or r.get("error") or ""}
+        out.append(r)
+    return out
+
+
+def check_all(limit: int = 500) -> list[dict[str, Any]]:
+    """Kiểm mọi phim đã đăng (có yt_url)."""
+    import core.film_db as film_db
+    with film_db._lock, film_db.connect() as con:
+        ids = [r[0] for r in con.execute(
+            "SELECT job_id FROM films WHERE yt_url IS NOT NULL AND yt_url != '' ORDER BY updated_at DESC LIMIT ?",
+            (int(limit),)).fetchall()]
+    return check_jobs(ids)

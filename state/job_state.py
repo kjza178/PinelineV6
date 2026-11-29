@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+import json
+
 from core.manifest import Manifest, register_write_hook
 from core.timeutil import now_iso as _iso
 from state.index import index as _index
@@ -20,6 +22,16 @@ from state.index import index as _index
 def _index_hook(work_dir: Path, data: dict) -> None:
     # fix 11-12 agentJ: chỉ job thuộc work root instance (index.load_all đã gắn) — ghi ở thư mục khác
     # (tmp test, script, cây khác) không lọt vào danh sách/SSE của instance.
+    # fix 2026-11-29 (bughunt A1, gốc «job xong vẫn báo đang chạy»): hook chạy NGOÀI khoá ghi → 2 luồng ghi liền nhau
+    # có thể gọi hook lệch thứ tự (bản «running» cũ đến SAU bản «done») và index giữ bản cũ mãi (watcher đã ghi nhận
+    # mtime mới nên không đọc lại). Nay áp bản ĐANG TRÊN ĐĨA (ghi atomic → luôn là bản mới nhất): hook nào chạy cuối
+    # cũng ra đúng trạng thái cuối. Đọc lỗi / file mất → dùng bản vừa ghi như cũ.
+    try:
+        disk = json.loads((Path(work_dir) / "manifest.json").read_text(encoding="utf-8"))
+        if isinstance(disk, dict) and isinstance(disk.get("stages"), dict):
+            data = disk
+    except (OSError, ValueError):
+        pass
     _index.apply_dir(work_dir, data)
 
 

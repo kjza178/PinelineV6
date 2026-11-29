@@ -392,6 +392,10 @@ def merge_parts_to_full(part_videos: list[str | Path], out_full_mp4: str | Path)
             esc = str(p.resolve()).replace("\\", "/").replace("'", "'\\''")
             f.write(f"file '{esc}'\n")
 
+    # fix 2026-11-29 (bughunt A6): trước ffmpeg ghi THẲNG vào output.mp4 → máy/server chết giữa chừng để lại file dở
+    # > 1 MB mà các phép kiểm «Full OK» chỉ xét kích thước → job bị đánh Xong với video hỏng (có thể tự đăng).
+    # Nay ghi file tạm rồi os.replace (nguyên tử): output.mp4 chỉ xuất hiện khi ghép xong.
+    tmp_out = out_full_mp4.with_name(out_full_mp4.stem + ".merge.partial.mp4")
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         cmd = [
@@ -400,19 +404,23 @@ def merge_parts_to_full(part_videos: list[str | Path], out_full_mp4: str | Path)
             "-i", list_file,
             "-c", "copy",
             "-movflags", "+faststart",
-            str(out_full_mp4)
+            str(tmp_out)
         ]
         print(f"[split_parts] Đang ghép {len(valid_parts)} part -> {out_full_mp4.name} (concat copy)...", flush=True)
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
-        if r.returncode != 0 or not out_full_mp4.exists():
+        if r.returncode != 0 or not tmp_out.exists():
             raise RuntimeError(f"Ghép concat thất bại: {r.stderr}")
+        os.replace(tmp_out, out_full_mp4)
         print(f"[split_parts] Ghép thành công: {out_full_mp4.name} ({out_full_mp4.stat().st_size/1e6:.1f} MB)", flush=True)
         return out_full_mp4
     finally:
-        try:
-            os.unlink(list_file)
-        except OSError:
-            pass
+        for f_rm in (list_file, tmp_out):
+            try:
+                os.unlink(f_rm)
+            except FileNotFoundError:
+                pass
+            except OSError as e_rm:
+                print(f"[split_parts] xoá {f_rm} lỗi: {e_rm}", flush=True)
 
 
 def split_job_to_subjobs(job_id: str, target_hours: float = DEFAULT_TARGET_HOURS, work_root: str | Path = "work") -> dict:
@@ -647,7 +655,8 @@ def merge_job_parts(job_id: str, work_root: str | Path = "work") -> dict:
     # Một lần ghi → output.mp4; output_full.mp4 chỉ hardlink (KHÔNG copy2 nhân đôi GB)
     parent_output = work_dir / "output.mp4"
     full_alias = work_dir / "output_full.mp4"
-    for p in (parent_output, full_alias):
+    # bughunt C9: KHÔNG xoá output.mp4 cũ trước khi ghép (ghép lỗi → mất cả bản cũ); file mới thay nguyên tử khi xong.
+    for p in (full_alias,):
         if p.exists() or p.is_symlink():
             try:
                 p.unlink()

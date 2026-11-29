@@ -9,6 +9,7 @@ Rẻ: chỉ stat job running/được watch (vài job), quét đủ thư mục m
 from __future__ import annotations
 
 import json
+import time
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -59,12 +60,15 @@ class ManifestWatcher:
     def _check(self, job_id: str) -> bool:
         mf = self.work_root / job_id / "manifest.json"
         try:
-            mt = mf.stat().st_mtime
+            st = mf.stat()
         except OSError:
             return False
-        if self._mtimes.get(job_id) == mt:
+        # fix 2026-11-29 (bughunt A1): Windows mtime thô (~15 ms) → 2 lần ghi cùng tick có mtime TRÙNG; đọc giữa 2 lần
+        # ghi rồi kẹt bản cũ. So (mtime_ns, size) và file vừa đổi < 2 s thì vẫn đọc lại ở lượt sau.
+        key = (st.st_mtime_ns, st.st_size)
+        if self._mtimes.get(job_id) == key and time.time() - st.st_mtime > 2.0:
             return False
-        self._mtimes[job_id] = mt
+        self._mtimes[job_id] = key
         try:
             data = json.loads(mf.read_text(encoding="utf-8"))
         except (OSError, ValueError):

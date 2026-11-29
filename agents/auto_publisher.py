@@ -876,13 +876,23 @@ def enqueue_publish(
     )
     _sync_queue_state_badge()
     print(f"[auto-publish] Đã xếp job {job_id} vào hàng đợi xuất bản (tổng hàng chờ: {len(items)}).", flush=True)
-    _drain_publish_queue_async()
+    _drain_publish_queue_async(manual=True)
     return {"ok": True, "queued": True, "job_id": job_id, "queue_size": len(items)}
 
 
-def _drain_publish_queue_async() -> None:
+# fix 2026-11-29 (bughunt D4): YouTube báo hết hạn mức → không chạy lại hàng đăng trong QUOTA_COOLDOWN_SEC
+# (mỗi lần thử = sinh metadata bằng LLM/Aurora rồi mới lỗi). Đăng TAY (enqueue_publish) vẫn thử ngay.
+QUOTA_COOLDOWN_SEC = float(os.getenv("YT_QUOTA_COOLDOWN_SEC") or 3 * 3600)
+_quota_until = 0.0
+
+
+def _drain_publish_queue_async(*, manual: bool = False) -> None:
     """Khởi chạy luồng nền xử lý tuần tự từng job trong hàng đợi nếu chưa có luồng drain nào đang chạy."""
-    global _drain_thread
+    global _drain_thread, _quota_until
+    if not manual and time.time() < _quota_until:
+        return
+    if manual:
+        _quota_until = 0.0
     with _lock:
         if _drain_thread and _drain_thread.is_alive():
             return
@@ -906,6 +916,7 @@ def _is_yt_upload_limit_error(err: Any) -> bool:
 
 def _drain_publish_queue_loop() -> None:
     """Vòng lặp lấy từng job từ hàng đợi ra xuất bản tuần tự cho đến khi hết."""
+    global _quota_until
     while not _stop_event.is_set():
         items = _read_publish_queue()
         if not items:
@@ -926,6 +937,7 @@ def _drain_publish_queue_loop() -> None:
                 account_id=item.get("account_id") or None,
             )
             if isinstance(res, dict) and res.get("stop_queue"):
+                _quota_until = time.time() + QUOTA_COOLDOWN_SEC
                 print(
                     f"[auto-publish] DỪNG hàng đợi upload — YouTube uploadLimitExceeded "
                     f"(job {jid}). Các job còn lại giữ trong queue, không upload tiếp.",
@@ -935,6 +947,7 @@ def _drain_publish_queue_loop() -> None:
         except Exception as e:
             print(f"[auto-publish] Lỗi khi xử lý hàng đợi cho job {jid}: {e}", flush=True)
             if _is_yt_upload_limit_error(e):
+                _quota_until = time.time() + QUOTA_COOLDOWN_SEC
                 update_auto_state(
                     last_error=f"Dừng upload: YouTube uploadLimitExceeded ({jid}): {e}",
                     current_stage="idle",
@@ -1003,13 +1016,16 @@ def publish_job(
                 "job_id": job_id,
             }
 
-    # Ghi nhận vào hàng chờ liên tiến trình để UI hiển thị số lượng phim đang chờ
+    # Ghi nhận vào hàng chờ liên tiến trình để UI hiển thị số lượng phim đang chờ.
+    # fix 2026-11-29 (bughunt D1): trước KHÔNG truyền account_id → thêm bản ghi (job, None) thừa; finally chỉ xoá
+    # (job, kênh) → vòng sau đăng LẦN 2 lên kênh mặc định (force=True bỏ kiểm «đã đăng»).
     _enqueue_job_record(
         job_id,
         privacy=privacy,
         schedule_hours=schedule_hours,
         force=force,
         allow_oversized=allow_oversized,
+        account_id=account_id,
     )
     _sync_queue_state_badge()
 
@@ -1208,7 +1224,9 @@ def _publish_job_internal(
         existing_yt = _ups.get(str(account_id or "")) or ""
     elif existing_yt and m_data.get("yt_account") and account_id and m_data.get("yt_account") != account_id:
         existing_yt = ""
-    if not force and existing_yt:
+    # fix 2026-11-29 (bughunt D1): đã đăng ĐÚNG kênh này (yt_uploads[kênh]) → không bao giờ đăng lại, kể cả force
+    # (force chỉ để bỏ qua công tắc «tự đăng» khi đăng tay / theo kênh đã gán).
+    if existing_yt and (not force or (_ups and str(account_id or "") in _ups)):
         return {"ok": True, "already_uploaded": True, "yt_url": existing_yt, "video_id": existing_yt.split("/")[-1]}
 
     # Tìm file video hoàn chỉnh
@@ -1610,6 +1628,7 @@ def _collect_and_enqueue_done_jobs() -> list[dict[str, Any]]:
 
     done_films = film_db.query(status="done", limit=50)
     pending_upload: list[dict[str, Any]] = []
+    queued_ids = {str(it.get("job_id") or "") for it in _read_publish_queue()}
     for f in done_films:
         jid = f.get("job_id")
         if not jid:
@@ -1626,16 +1645,24 @@ def _collect_and_enqueue_done_jobs() -> list[dict[str, Any]]:
         title = str(f.get("title_vi") or f.get("title") or f.get("title_zh") or "")
         if _SPLIT_PART_TITLE_RE.search(title):
             continue
+        if jid in queued_ids:          # đã có bản ghi (kênh nào cũng vậy) → để drain xử lý đúng kênh đó
+            continue
         mf = _work_dir(jid) / "manifest.json"
         if mf.is_file():
             try:
                 m_chk = json.loads(mf.read_text(encoding="utf-8"))
-                if m_chk.get("yt_url") or m_chk.get("upload_status") == "uploaded":
+                if m_chk.get("yt_url") or m_chk.get("upload_status") == "uploaded" or m_chk.get("yt_uploads"):
                     continue
                 if m_chk.get("upload_status") == "uploading" and is_job_uploading(jid):
                     continue
-            except Exception:
-                pass
+                # fix 2026-11-29 (bughunt D3): job đã GÁN kênh (tab YouTube) do services/yt_publish lo — vòng quét
+                # không được đăng nó lên kênh mặc định (trước: đăng kênh gán lỗi → quét đăng sang kênh ★).
+                pt = m_chk.get("publish_to")
+                if isinstance(pt, dict) and (pt.get("accounts") or pt.get("account_id")):
+                    continue
+            except Exception as e:  # noqa: BLE001
+                print(f"[auto-publish] quét: đọc manifest {jid} lỗi ({e}) — bỏ qua job này", flush=True)
+                continue
         pending_upload.append(f)
 
     # Sắp xếp tuần tự theo Tên Bộ & Phần (P1 -> P2 -> P3 -> P4)
@@ -1735,35 +1762,16 @@ def _scan_and_publish_impl() -> int:
         _sync_queue_state_badge()
         return 0
 
-    # Danh sách job cần xử lý theo thứ tự hàng đợi
-    job_ids_to_run: list[str] = []
-    for it in queue_items:
-        jid = it.get("job_id")
-        if jid and jid not in job_ids_to_run:
-            job_ids_to_run.append(jid)
-    for f in pending_upload:
-        jid = f.get("job_id")
-        if jid and jid not in job_ids_to_run:
-            job_ids_to_run.append(jid)
-
-    if not job_ids_to_run:
-        _sync_queue_state_badge()
-        return 0
-
-    print(f"[auto-publish] Tìm thấy {len(job_ids_to_run)} phim trong hàng đợi xuất bản. Bắt đầu tự động xử lý tuần tự P1→Pn...", flush=True)
-    count = 0
-    for jid in job_ids_to_run:
-        if _stop_event.is_set():
-            break
-        try:
-            r = publish_job(jid)
-            if r.get("ok") and not r.get("already_uploaded") and not r.get("skipped"):
-                count += 1
-        except Exception as e:
-            print(f"[auto-publish] Lỗi xử lý job {jid}: {e}", flush=True)
-
+    # fix 2026-11-29 (bughunt D2/D4): trước gọi publish_job(jid) TRẦN cho từng job → mất kênh / chế độ / hẹn giờ
+    # của bản ghi, đăng lên kênh mặc định, và hết hạn mức vẫn chạy lại mọi job mỗi 60 s (tốn LLM/Aurora).
+    # Nay chỉ giao cho luồng drain (đọc đủ trường từng bản ghi, dừng khi hết hạn mức).
+    queue_items = _read_publish_queue()
     _sync_queue_state_badge()
-    return count
+    if not queue_items:
+        return 0
+    print(f"[auto-publish] {len(queue_items)} bản ghi trong hàng đăng → luồng drain xử lý tuần tự.", flush=True)
+    _drain_publish_queue_async()
+    return len(queue_items)
 
 
 def _auto_publish_worker_loop():

@@ -196,3 +196,14 @@ def test_delete_job_removes_split_parts(tmp_path, monkeypatch):
     r = server.delete_job("abc")
     assert sorted(r["parts_deleted"]) == ["abc_p01", "abc_p02"]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["abcd", "x_abc_p01"]
+
+
+def test_clear_stop_also_clears_download_module_flag(tmp_path, monkeypatch):
+    """bughunt 2026-11-29 A11: Dừng job URL rồi chạy lại → module tải không được thấy cờ dừng cũ."""
+    from engines import download as dl
+    monkeypatch.setattr(server, "WORK_ROOT", tmp_path)
+    (tmp_path / "u1").mkdir()
+    dl._request_stop(tmp_path / "u1")
+    assert dl._is_stopped(tmp_path / "u1")
+    server._clear_stop("u1")
+    assert not dl._is_stopped(tmp_path / "u1")

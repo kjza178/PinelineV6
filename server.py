@@ -170,7 +170,14 @@ def _parent_full_output_ok(work_dir: Path, sub_ids: list | None = None) -> bool:
     if out_full.is_file() and out_full.stat().st_size > 1_000_000:
         return True
     if sub_ids and out_mp4.is_file() and out_mp4.stat().st_size > 1_000_000:
-        return True
+        # fix 2026-11-29 (bughunt A6): output.mp4 của job cha chỉ tính là bản Full khi lần ghép đã ghi xong
+        # (split_info.status=merged) — file dở do máy chết giữa lúc ghép (bản cũ ghi thẳng) không được nhận.
+        try:
+            si = json.loads((work_dir / "manifest.json").read_text(encoding="utf-8")).get("split_info") or {}
+        except (OSError, ValueError) as e_si:
+            print(f"[auto-split] {work_dir.name}: đọc split_info lỗi: {e_si}", flush=True)
+            return False
+        return si.get("status") == "merged"
     return False
 
 
@@ -610,6 +617,19 @@ def _stale_running_sweep_once() -> list[str]:
         if _job_lineage_busy(jid) or _job_proc_alive(jid):
             continue
         wd = WORK_ROOT / jid
+        # fix 2026-11-29 (bughunt A1): danh sách (index) báo running nhưng TRÊN ĐĨA đã hết running → chỉ là index cũ
+        # (ghi lệch thứ tự) — áp lại bản đĩa. Trước: _heal_stale_running chỉ ghi khi đĩa còn running → không sửa gì.
+        try:
+            disk = json.loads((wd / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        from state.index import summarize as _summ, index as _idx2
+        if _summ(jid, disk).get("status") != "running":
+            _idx2.apply(jid, disk)
+            msg = f"{jid}: danh sách báo running nhưng đĩa là «{_summ(jid, disk).get('status')}» — đồng bộ lại"
+            print(f"[heal-sweep] {msg}", flush=True)
+            out.append(msg)
+            continue
         try:
             age = time.time() - (wd / "manifest.json").stat().st_mtime
         except OSError:
@@ -1055,8 +1075,15 @@ def _clear_stop(job_id: str) -> None:
     for base in {WORK_ROOT, Path(os.getenv("WORK_DIR") or "work")}:
         try:
             (base / job_id / ".stop").unlink(missing_ok=True)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e_un:  # noqa: BLE001
+            print(f"[stop] {job_id}: xoá {base / job_id / '.stop'} lỗi: {e_un}", flush=True)
+    # fix 2026-11-29 (bughunt A11): _stop_job còn đặt cờ dừng RIÊNG của module tải (engines.download._STOP) — trước không
+    # ai xoá (trừ «tải lại từ đầu") → chạy lại job URL đã Dừng: tải thoát ngay, bước tải kẹt «running» tới khi restart.
+    try:
+        from engines import download as _dlm
+        _dlm._clear_stop(WORK_ROOT / job_id)
+    except Exception as e_dl:  # noqa: BLE001
+        print(f"[stop] {job_id}: xoá cờ dừng của module tải lỗi: {e_dl}", flush=True)
 
 
 def _check_stopped(job_id: str) -> bool:
@@ -4934,22 +4961,33 @@ def _queue_run_one(job_id: str, opts: dict) -> tuple[str, str]:
         except Exception as e_mf:  # noqa: BLE001
             print(f"[queue] {job_id}: ghi lỗi bước {st}: {e_mf}", flush=True)
         if early != st:          # bước đánh «running» lúc bắt đầu lượt mà không phải bước hỏng → về Chờ (không treo)
-            def _unrun(d):
-                s0 = (d.get("stages") or {}).get(early)
-                if not isinstance(s0, dict) or s0.get("status") != "running":
-                    return False
-                s0["status"] = "pending"
-                s0["cur_text"] = "chưa chạy tới — lượt chạy dừng ở bước trước"
-            try:
-                js.try_mutate(work_dir, _unrun)
-            except Exception as e_ur:  # noqa: BLE001
-                print(f"[queue] {job_id}: trả bước {early} về Chờ lỗi: {e_ur}", flush=True)
+            _unrun_early("chưa chạy tới — lượt chạy dừng ở bước trước")
         return "failed", detail[:200]
+
+    def _unrun_early(text: str) -> None:
+        """Bước `early` đánh «running» đầu lượt; lượt kết thúc (lỗi / HOLD / dừng) mà nó vẫn running → về Chờ."""
+        def _unrun(d):
+            s0 = (d.get("stages") or {}).get(early)
+            if not isinstance(s0, dict) or s0.get("status") != "running":
+                return False
+            s0["status"] = "pending"
+            s0["cur_text"] = text
+        try:
+            js.try_mutate(work_dir, _unrun)
+        except Exception as e_ur:  # noqa: BLE001
+            print(f"[queue] {job_id}: trả bước {early} về Chờ lỗi: {e_ur}", flush=True)
+
+    def _ended(kind: str, detail: str) -> tuple[str, str]:
+        """fix 2026-11-29 (bughunt A2): trước chỉ đường «failed» trả `early` về Chờ — lượt kết thúc «held» (HOLD / chờ
+        soát) hay «stopped» để `early` (vd tts / mux) treo running → danh sách hiện «Đang chạy» suốt lúc job chờ duyệt;
+        quét heal bỏ qua vì job đang giữ ghế."""
+        _unrun_early("chờ duyệt / dừng — chưa chạy tới" if kind == "held" else "đã dừng")
+        return kind, detail
 
     submitted = False
     try:
         if job_id in _STOP_JOBS:
-            return "stopped", "đã dừng trước khi chạy"
+            return _ended("stopped", "đã dừng trước khi chạy")
         manifest = Manifest(work_dir)
         request = manifest.data.get("request", {})
         target = request.get("target", "Tiếng Việt")
@@ -4969,11 +5007,11 @@ def _queue_run_one(job_id: str, opts: dict) -> tuple[str, str]:
                 )
             except Exception as exc:  # noqa: BLE001
                 if job_id in _STOP_JOBS:
-                    return "stopped", "đã dừng khi tải nguồn"
+                    return _ended("stopped", "đã dừng khi tải nguồn")
                 return _failed(f"tải nguồn lỗi: {exc}", "download")
         if job_id in _STOP_JOBS or not _find_video(work_dir):
             if job_id in _STOP_JOBS:
-                return "stopped", "đã dừng sau khi tải nguồn"
+                return _ended("stopped", "đã dừng sau khi tải nguồn")
             return _failed("tải nguồn xong nhưng không tìm thấy video", "download")
 
         done_event = threading.Event()
@@ -5033,7 +5071,7 @@ def _queue_run_one(job_id: str, opts: dict) -> tuple[str, str]:
                 break
             # future đã chạy: stop_hook kill tiến trình con; chờ finally của _gpu_job
         if job_id in _STOP_JOBS:
-            return "stopped", "đã dừng"
+            return _ended("stopped", "đã dừng")
         if error:
             return _failed(f"pipeline lỗi: {error[0]}")
         # Parent sau auto-split+merge: merge đánh done đủ stage → is_wired_done.
@@ -5103,12 +5141,12 @@ def _queue_run_one(job_id: str, opts: dict) -> tuple[str, str]:
             why_h = held or (
                 "qa_blocked" if agent_end.get("qa_blocked") else "after_translate"
             )
-            return "held", f"dừng chờ duyệt ({why_h}) — giữ ghế hàng đợi đến khi sẵn sàng"
+            return _ended("held", f"dừng chờ duyệt ({why_h}) — giữ ghế hàng đợi đến khi sẵn sàng")
         # Soft park khi stamp soát/HOLD trên translate (không fail → worker không nhảy job kế)
         tr_end = m_curr.stage("translate") or {}
         cur_tr = str(tr_end.get("cur_text") or "")
         if "soát dở" in cur_tr or "HOLD" in cur_tr:
-            return "held", f"chờ soát/HOLD — {cur_tr[:120]}"
+            return _ended("held", f"chờ soát/HOLD — {cur_tr[:120]}")
         # Bóc tách lỗi cụ thể từ stage bị dừng (vd dịch hết quota LLM) để báo chính xác
         for stg in ("download", "asr", "translate", "tts", "mux"):
             stg_info = m_curr.stage(stg) or {}
