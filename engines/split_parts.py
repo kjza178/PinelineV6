@@ -167,6 +167,47 @@ def find_best_cut_point(video_path: str | Path, target_cut_sec: float, search_ra
     return round(best_point, 3)
 
 
+def _format_start_time(video_path: str | Path) -> float:
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=start_time", "-of", "json", str(video_path)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
+    try:
+        return float(json.loads(r.stdout or "{}").get("format", {}).get("start_time") or 0.0)
+    except (ValueError, TypeError) as e:
+        print(f"[split_parts] không đọc được start_time ({video_path}): {e}", flush=True)
+        return 0.0
+
+
+def snap_to_keyframe(video_path: str | Path, t: float, lookback_s: float = 60.0) -> float | None:
+    """C2 (2026-11-29): keyframe video gần nhất ≤ t (giây, tính từ đầu file). `-ss … -c copy` luôn bắt đầu ở keyframe
+    trước mốc → cắt đúng keyframe thì part sau không lặp đoạn cuối part trước. None = không dò được."""
+    t0 = max(0.0, t - lookback_s)
+    base = _format_start_time(video_path)
+    cmd = [
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
+        "-read_intervals", f"{base + t0:.3f}%{base + t + 0.5:.3f}",
+        "-show_entries", "frame=pts_time,best_effort_timestamp_time", "-of", "csv=p=0", str(video_path),
+    ]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
+    kfs: list[float] = []
+    for line in (r.stdout or "").splitlines():
+        for cell in line.split(","):
+            cell = cell.strip()
+            if cell and cell != "N/A":
+                try:
+                    kfs.append(float(cell) - base)
+                    break
+                except ValueError:
+                    continue
+    cand = [k for k in kfs if k <= t + 0.002]
+    if not cand:
+        print(f"[split_parts] không dò được keyframe ≤ {t:.1f}s (rc={r.returncode}, "
+              f"{(r.stderr or '')[:200]})", flush=True)
+        return None
+    return round(max(cand), 3)
+
+
 def compute_smart_plan(video_path: str | Path, target_hours: float = DEFAULT_TARGET_HOURS) -> list[dict]:
     """
     Tính plan hoàn chỉnh có điểm cắt thông minh (tránh đứt câu thoại).
@@ -191,6 +232,12 @@ def compute_smart_plan(video_path: str | Path, target_hours: float = DEFAULT_TAR
     for i in range(len(raw_plan) - 1):
         raw_cut = raw_plan[i][1]
         smart_cut = find_best_cut_point(video_path, raw_cut, search_radius_sec=90.0)
+        # C2: dời về keyframe ≤ mốc — copy-cut bắt đầu đúng chỗ này, không lặp, mốc ASR part sau không lệch
+        kf = snap_to_keyframe(video_path, smart_cut)
+        if kf is not None and kf > boundaries[-1] + 1.0:
+            if abs(kf - smart_cut) > 0.01:
+                print(f"[split_parts] mốc cắt {smart_cut:.2f}s → keyframe {kf:.2f}s", flush=True)
+            smart_cut = kf
         boundaries.append(smart_cut)
     boundaries.append(total_sec)
 
