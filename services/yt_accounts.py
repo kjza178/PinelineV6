@@ -58,7 +58,7 @@ def list_accounts() -> dict:
     out = []
     for a in d["accounts"]:
         key = a.get("client_key") or a.get("project_id")
-        out.append({**{k: a.get(k) for k in ("id", "channel_id", "title", "thumb", "email", "added_at")},
+        out.append({**{k: a.get(k) for k in ("id", "channel_id", "title", "thumb", "email", "added_at", "token_error")},
                     "client_key": key, "default": a.get("id") == d.get("default"), "token": _token_path(a["id"]).is_file(),
                     "shares_client": [b.get("title") for b in d["accounts"]
                                       if b.get("id") != a.get("id") and (b.get("client_key") or b.get("project_id")) == key]})
@@ -321,6 +321,33 @@ def service(acc_id: str):
         raise FileNotFoundError(f"kênh «{a.get('title')}» chưa có token — bấm «Đăng nhập lại»")
     creds = Credentials.from_authorized_user_info(json.loads(tp.read_text(encoding="utf-8")))
     if not creds.valid and creds.refresh_token:
-        creds.refresh(Request())
+        try:
+            creds.refresh(Request())
+        except Exception as e:  # noqa: BLE001
+            # D12 (2026-11-29): token hết hạn / bị thu hồi (invalid_grant) → trước chỉ lỗi chung chung khi đăng.
+            # Nay báo rõ + đánh dấu kênh (list_accounts → token_error) để UI hiện «Đăng nhập lại».
+            msg = str(e)
+            bad = "invalid_grant" in msg or "expired" in msg.lower() or "revoked" in msg.lower()
+            _mark_token_error(a["id"], msg if bad else None)
+            if bad:
+                raise PermissionError(f"Kênh «{a.get('title') or acc_id}»: đăng nhập Google đã hết hạn / bị thu hồi — "
+                                      f"bấm «Đăng nhập lại» ({msg[:120]})") from e
+            raise
         tp.write_text(creds.to_json(), encoding="utf-8")
+    _mark_token_error(a["id"], None)
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
+
+
+def _mark_token_error(acc_id: str, err: str | None) -> None:
+    with _lock:
+        d = _read()
+        changed = False
+        for a in d["accounts"]:
+            if a.get("id") == acc_id and (a.get("token_error") or None) != (err or None):
+                if err:
+                    a["token_error"] = err[:200]
+                else:
+                    a.pop("token_error", None)
+                changed = True
+        if changed:
+            _write(d)

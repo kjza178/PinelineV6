@@ -565,12 +565,20 @@ def get_youtube_service(account_id: str = "default"):
         from services import yt_accounts
         if yt_accounts.has(account_id):
             return yt_accounts.service(account_id)
+        # D6 (2026-11-29): kênh V6 CÓ trong danh sách nhưng mất token → báo đăng nhập lại. Trước rơi về
+        # yt_uploader\token.json = kênh KHÁC → video lên nhầm kênh.
+        acc = yt_accounts.get(account_id)
+        if acc:
+            raise FileNotFoundError(f"Kênh «{acc.get('title') or account_id}» mất đăng nhập Google (thiếu token) — "
+                                    "vào Cài đặt → Kênh YouTube, đăng nhập lại kênh này")
+    except FileNotFoundError:
+        raise
     except Exception as e:  # noqa: BLE001
         print(f"[auto-publish] kênh V6 {account_id}: {e}", flush=True)
         raise
     tok_path = YT_DIR / "accounts" / account_id / "token.json"
-    if not tok_path.is_file():
-        # Fallback về token cũ ở thư mục gốc nếu có
+    if not tok_path.is_file() and account_id in ("default", "", None):
+        # Token cũ ở thư mục gốc yt_uploader CHỈ cho tài khoản mặc định cũ (D6: không dùng thay kênh có tên)
         tok_path = YT_DIR / "token.json"
     if not tok_path.is_file():
         raise FileNotFoundError(f"Chưa có Google OAuth token cho tài khoản '{account_id}' tại {tok_path}")
@@ -778,17 +786,20 @@ def _revert_job_to_done(job_id: str, error_msg: str | None = None) -> None:
     """Hoàn trả trạng thái job về 'done' khi quá trình upload bị lỗi hoặc gián đoạn để không bị kẹt ở 'uploading'."""
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
-        from core.manifest import Manifest
         w_dir = _work_dir(job_id)
         if (w_dir / "manifest.json").is_file():
-            m = Manifest(w_dir)
-            if not m.data.get("yt_url"):
-                m.data["upload_status"] = "failed"
+            def _fn(d):
+                if not d.get("yt_url"):
+                    d["upload_status"] = "failed"
+                elif d.get("upload_status") == "uploading":
+                    # D12 (2026-11-29): đã đăng ≥1 kênh, kênh sau lỗi → trước giữ «uploading» mãi (kẹt). Về «uploaded»
+                    # (kênh trước đã có link) + ghi lỗi để UI báo kênh lỗi.
+                    d["upload_status"] = "uploaded"
                 if error_msg:
-                    m.data["upload_error"] = str(error_msg)
-                js.persist(m)
-    except Exception:
-        pass
+                    d["upload_error"] = str(error_msg)
+            js.mutate(w_dir, _fn)
+    except Exception as e:  # noqa: BLE001
+        print(f"[auto-publish] hoàn trạng thái upload {job_id} lỗi: {e}", flush=True)
 
     try:
         with film_db._lock, film_db.connect() as con:
@@ -1147,13 +1158,26 @@ def _split_done_urls(job_id: str, account_id: str) -> dict[str, str]:
     return {str(k): str(v) for k, v in cur.items() if v}
 
 
-def _save_split_url(job_id: str, account_id: str, total: int, k: int, url: str) -> None:
+def _file_sig(path) -> str:
+    """D10: chữ ký file gốc (cỡ:mtime_ns) — render lại → khác → link phần cũ không còn đúng video."""
+    try:
+        st = Path(path).stat()
+        return f"{st.st_size}:{st.st_mtime_ns}"
+    except (OSError, TypeError):
+        return ""
+
+
+def _save_split_url(job_id: str, account_id: str, total: int, k: int, url: str, sig: str = "") -> None:
     def fn(d):
         allp = d.get("yt_upload_parts") if isinstance(d.get("yt_upload_parts"), dict) else {}
         cur = allp.get(str(account_id or "")) if isinstance(allp.get(str(account_id or "")), dict) else {}
         if cur.get("_total") not in (None, total):          # số phần đổi (file gốc đổi) → bỏ link cũ
             cur = {}
+        if sig and cur.get("_sig") not in (None, sig):       # D10: cùng số phần nhưng file gốc đã render lại
+            cur = {}
         cur["_total"] = total
+        if sig:
+            cur["_sig"] = sig
         cur[str(k)] = url
         allp[str(account_id or "")] = cur
         d["yt_upload_parts"] = allp
@@ -1161,7 +1185,7 @@ def _save_split_url(job_id: str, account_id: str, total: int, k: int, url: str) 
 
 
 def _upload_split(job_id: str, parts: list[dict], *, title: str, desc: str, tags, thumb_path, privacy: str,
-                  publish_at: str | None, account_id: str, category_id: str) -> dict[str, Any]:
+                  publish_at: str | None, account_id: str, category_id: str, src_sig: str = "") -> dict[str, Any]:
     """Đăng lần lượt từng phần; phần đã đăng (manifest.yt_upload_parts[kênh]) bỏ qua → lỗi giữa chừng đăng tiếp
     được, không đăng trùng. Trả như upload_to_youtube (yt_url = phần 1) + part_urls."""
     from services import yt_split
@@ -1169,6 +1193,13 @@ def _upload_split(job_id: str, parts: list[dict], *, title: str, desc: str, tags
     done = _split_done_urls(job_id, account_id)
     if done.get("_total") not in (None, str(n)):
         done = {}
+    if src_sig and done.get("_sig") not in (None, src_sig):
+        # D10 (2026-11-29): file gốc đã render lại → link phần cũ là video CŨ → đăng lại đủ phần
+        print(f"[auto-publish] {job_id}: video đã render lại — bỏ link phần của bản cũ, đăng lại từ phần 1", flush=True)
+        done = {}
+    if all(done.get(str(int(p["part"]))) for p in parts):
+        # D14: mọi phần (của ĐÚNG bản này) đã lên kênh này — nói rõ là không đăng gì mới
+        print(f"[auto-publish] {job_id}: mọi {n} phần đã đăng lên kênh {account_id} trước đó — không đăng lại", flush=True)
     urls: list[str] = []
     first_id = ""
     for p in parts:
@@ -1189,13 +1220,14 @@ def _upload_split(job_id: str, parts: list[dict], *, title: str, desc: str, tags
                 r["error"] = f"phần {k}/{n}: {r.get('error') or 'upload lỗi'} (đã đăng {len(urls)} phần — đăng lại sẽ tiếp từ phần {k})"
                 return r
             url = r["yt_url"]
-            _save_split_url(job_id, account_id, n, k, url)
+            _save_split_url(job_id, account_id, n, k, url, sig=src_sig)
         urls.append(url)
         if k == 1:
             first_id = url.rsplit("/", 1)[-1]
     print(f"[auto-publish] {job_id}: đã đăng đủ {n} phần: {', '.join(urls)}", flush=True)
     return {"ok": True, "yt_url": urls[0], "video_id": first_id, "title": yt_split.part_title(title, 1, n),
-            "part_urls": urls, "privacy": privacy, "publish_at": publish_at}
+            "part_urls": urls, "privacy": privacy, "publish_at": publish_at,
+            "already_uploaded": all(done.get(str(int(p["part"]))) for p in parts)}
 
 
 def _cleanup_split_parts_if_all_published(job_id: str) -> None:
@@ -1499,7 +1531,8 @@ def _publish_job_internal(
         if len(parts) > 1:
             up_res = _upload_split(job_id, parts, title=final_title, desc=final_desc, tags=final_tags,
                                    thumb_path=thumb_path, privacy=privacy, publish_at=publish_at_iso,
-                                   account_id=account_id, category_id=cfg.get("category_id", "24"))
+                                   account_id=account_id, category_id=cfg.get("category_id", "24"),
+                                   src_sig=_file_sig(out_path))
         else:
             up_res = upload_to_youtube(
                 video_path=out_path,

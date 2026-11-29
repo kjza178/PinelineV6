@@ -1801,7 +1801,7 @@ function paintYtAcc() {
     <div id="yt-finish" class="yt-client" hidden></div>
     <div class="yt-list">${accs.map((a) => `<div class="yt-ch${a.default ? " def" : ""}" data-acc="${esc(a.id)}">
       ${a.thumb ? `<img src="${esc(a.thumb)}" alt="" referrerpolicy="no-referrer">` : '<span class="yt-ph">▶</span>'}
-      <span class="t"><b>${a.default ? "★ " : ""}${esc(a.title)}</b><span class="mut small">${a.token ? "đã đăng nhập" : "mất đăng nhập — thêm lại kênh"}${(a.shares_client || []).length ? ` · <span class="warn">chung client với ${esc(a.shares_client.join(", "))}</span>` : ""}</span></span>
+      <span class="t"><b>${a.default ? "★ " : ""}${esc(a.title)}</b><span class="mut small">${a.token_error ? `<span class="warn">đăng nhập hết hạn — thêm lại kênh</span>` : a.token ? "đã đăng nhập" : "mất đăng nhập — thêm lại kênh"}${(a.shares_client || []).length ? ` · <span class="warn">chung client với ${esc(a.shares_client.join(", "))}</span>` : ""}</span></span>
       ${a.default ? "" : '<button type="button" class="btn sm ghost" data-yt="default">Đặt mặc định</button>'}
       <button type="button" class="btn sm ghost danger" data-yt="remove">Gỡ</button></div>`).join("")}</div>
     <details class="more yt-cl"${cls.length ? "" : " open"}><summary>OAuth client (${cls.length}) — ${free.length} chưa gán kênh · + thêm client</summary>

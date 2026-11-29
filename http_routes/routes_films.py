@@ -99,6 +99,45 @@ def export_films_csv(
     )
 
 
+# D8 (2026-11-29): 3 route gộp phim của films_ui (/films/mergeable, /films/merge-parts, /films/combine) trước CHỈ có ở
+# sidecar (agents/agent_tele_cmd) → films_ui phục vụ từ server: nút gộp không chạy. Mỏng: gọi thẳng
+# agents.films_merge_api / agent_feeder.combine_rendered_jobs như sidecar. Phải đứng TRƯỚC /films/{job_id}.
+def _fma_reply(hit):
+    code, body = hit
+    return body if code == 200 else JSONResponse(body, status_code=code)
+
+
+@router.get("/films/mergeable")
+def films_mergeable():
+    import agents.films_merge_api as fma
+    return _fma_reply(fma.list_mergeable())
+
+
+@router.post("/films/merge-parts")
+def films_merge_parts(payload: Dict[str, Any] = Body(default={})):
+    import agents.films_merge_api as fma
+    return _fma_reply(fma.merge_many(payload or {}))
+
+
+@router.post("/films/combine")
+def films_combine(payload: Dict[str, Any] = Body(...), req: Request = None):
+    b = payload or {}
+    base = _get_base_url(req) if req else f"http://{_host_fallback()}"
+    try:
+        r = agent_feeder.combine_rendered_jobs(
+            base,
+            job_ids=b.get("job_ids") or [],
+            custom_title_vi=b.get("title_vi"),
+            auto_publish=bool(b.get("auto_publish", False)),
+            preserve_order=bool(b.get("preserve_order") or b.get("explicit_order") or False),
+            allow_oversized=bool(b.get("allow_oversized") or b.get("allow_huge") or b.get("confirm_huge")),
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"[films] combine lỗi: {e}", flush=True)
+        r = {"ok": False, "error": str(e)}
+    return r if r.get("ok") else JSONResponse(r, status_code=400)
+
+
 @router.get("/films/{job_id}")
 def get_film(job_id: str):
     d = film_db.get(job_id)
@@ -122,6 +161,18 @@ def delete_films(payload: Dict[str, Any] = Body(...), req: Request = None):
     if not job_ids and payload.get("job_id"):
         job_ids = [payload.get("job_id")]
     delete_work = bool(payload.get("delete_work", False))
+    # D13 (2026-11-29): phim ĐANG ĐĂNG YouTube → không xoá (luồng đăng ghi lại manifest → thư mục job bị tạo lại rỗng)
+    busy: list[str] = []
+    try:
+        import agents.auto_publisher as _ap
+        busy = [j for j in (job_ids or []) if _ap.is_job_uploading(str(j))]
+    except Exception as e:  # noqa: BLE001
+        print(f"[films] kiểm job đang đăng lỗi: {e}", flush=True)
+    if busy:
+        job_ids = [j for j in job_ids if j not in busy]
+        if not job_ids:
+            return JSONResponse({"ok": False, "error": "phim đang đăng YouTube — bấm «Bỏ qua video đang đăng» hoặc "
+                                                       "đợi xong rồi xoá", "skipped_uploading": busy}, status_code=409)
     if job_ids and req:
         base = _get_base_url(req)
         try:
@@ -129,6 +180,8 @@ def delete_films(payload: Dict[str, Any] = Body(...), req: Request = None):
         except Exception:
             pass
     r = film_db.delete_films(job_ids or [], delete_work=delete_work)
+    if busy and isinstance(r, dict):
+        r = {**r, "skipped_uploading": busy}
     return r
 
 

@@ -186,7 +186,7 @@ small{color:#888}
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <span style="font-weight:700;color:#38bdf8;display:flex;align-items:center;gap:5px">🚀 Tự động Đăng Video:</span>
       <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;color:#e2e8f0;margin:0">
-        <input type="checkbox" id="auto-pub-enabled" onchange="saveAutoPublishConfig()" style="width:16px;height:16px"> Bật tự động đăng sau Render
+        <input type="checkbox" id="auto-pub-enabled" onchange="saveAutoPublishConfig(true)" style="width:16px;height:16px"> Bật tự động đăng sau Render
       </label>
       <span style="color:#64748b">|</span>
       <span style="color:#94a3b8">Chế độ:</span>
@@ -3765,19 +3765,23 @@ async function loadAutoPublishConfig(){
     // GET :8802 trả flat {enabled,privacy,...}; một số bản bọc {ok,config}
     const c = (res && res.config) ? res.config : res;
     if(!c || typeof c !== 'object') return;
-    if($('auto-pub-enabled')) $('auto-pub-enabled').checked = !!c.enabled;
+    // D11 (2026-11-29): hiển thị trạng thái THẬT (cờ instance / công tắc app VÀ config.enabled) — trước hiện
+    // config.enabled (mặc định true) dù tự đăng đang tắt.
+    const eff = (res && typeof res.effective === 'boolean') ? res.effective : !!c.enabled;
+    if($('auto-pub-enabled')) $('auto-pub-enabled').checked = eff;
     if($('auto-pub-privacy')) $('auto-pub-privacy').value = c.privacy || 'unlisted';
     if($('auto-pub-sched-hours')) $('auto-pub-sched-hours').value = String(c.schedule_hours || 0);
   } catch(e){}
 }
 
-async function saveAutoPublishConfig(){
+async function saveAutoPublishConfig(toggled){
   try {
     const cfg = {
-      enabled: $('auto-pub-enabled') ? $('auto-pub-enabled').checked : true,
       privacy: $('auto-pub-privacy') ? $('auto-pub-privacy').value : 'unlisted',
       schedule_hours: $('auto-pub-sched-hours') ? parseFloat($('auto-pub-sched-hours').value || 0) : 0
     };
+    // D11: chỉ gửi «enabled» khi người dùng bấm CHÍNH công tắc — đổi chế độ / hẹn giờ không được bật tự đăng
+    if(toggled === true && $('auto-pub-enabled')) cfg.enabled = $('auto-pub-enabled').checked;
     const res = await (await fetch('/api/auto-publish/config', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},

@@ -130,3 +130,42 @@ def test_d9_upload_does_not_clear_skip_flag():
         ap._check_skip()
     assert ap._skip_current.is_set()
     ap._skip_current.clear()
+
+
+def test_d6_lost_token_never_falls_back_to_other_channel(tmp_path, monkeypatch):
+    from services import yt_accounts
+    monkeypatch.setattr(yt_accounts, "has", lambda a: False)
+    monkeypatch.setattr(yt_accounts, "get", lambda a: {"id": a, "title": "Kênh B"})
+    monkeypatch.setattr(ap, "YT_DIR", tmp_path)
+    (tmp_path / "token.json").write_text("{}", encoding="utf-8")       # token kênh KHÁC (yt_uploader cũ)
+    with pytest.raises(FileNotFoundError, match="mất đăng nhập"):
+        ap.get_youtube_service("chB")
+
+
+def test_d12_second_channel_fail_not_stuck_uploading(pub, tmp_path):
+    wd = tmp_path / "work" / "J1"
+    (wd / "manifest.json").write_text(json.dumps({"stages": {}, "yt_url": "https://youtu.be/a",
+                                                  "upload_status": "uploading"}), encoding="utf-8")
+    ap._revert_job_to_done("J1", "kênh 2: quota")
+    m = json.loads((wd / "manifest.json").read_text(encoding="utf-8"))
+    assert m["upload_status"] == "uploaded" and "kênh 2" in m["upload_error"]
+
+
+def test_d10_rerender_drops_old_part_links(tmp_path, monkeypatch):
+    monkeypatch.setattr(ap, "ROOT", tmp_path)
+    wd = tmp_path / "work" / "J1"
+    wd.mkdir(parents=True)
+    (wd / "manifest.json").write_text(json.dumps({"stages": {}, "yt_upload_parts": {
+        "chA": {"_total": 2, "_sig": "old", "1": "https://youtu.be/old1"}}}), encoding="utf-8")
+    monkeypatch.setattr(ap, "update_auto_state", lambda **k: {})
+    monkeypatch.setattr(ap, "touch_active_locks", lambda: None)
+    sent = []
+    monkeypatch.setattr(ap, "upload_to_youtube",
+                        lambda video_path=None, **k: sent.append(video_path) or {"ok": True, "yt_url": f"u/{video_path}"})
+    ap._skip_current.clear()
+    parts = [{"part": 1, "path": "p1"}, {"part": 2, "path": "p2"}]
+    r = ap._upload_split("J1", parts, title="T", desc="D", tags=[], thumb_path=None, privacy="private",
+                         publish_at=None, account_id="chA", category_id="24", src_sig="new")
+    assert sent == ["p1", "p2"] and r["part_urls"] == ["u/p1", "u/p2"]     # trước: giữ old1, chỉ đăng p2
+    cur = json.loads((wd / "manifest.json").read_text(encoding="utf-8"))["yt_upload_parts"]["chA"]
+    assert cur["_sig"] == "new" and cur["1"] == "u/p1"
