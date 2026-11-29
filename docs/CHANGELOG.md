@@ -1,6 +1,24 @@
 # CHANGELOG — V6
 
 ## 2026-11-29
+- **Sửa đợt 3 sau soát lỗi** (37 lỗi P2/P3 — `docs/fixes/2026-11-29-bughunt-dot3.md`). **Cần restart server + sidecar.**
+  - Hàng chờ: job cha đợi ghép Full xong mới báo (A7); bấm Chạy job đã trong hàng gỡ tạm dừng (A8); không giữ hàng
+    chờ của cây khác (A9); mọi thay đổi hàng chờ cập nhật UI (E6); không xoá job đang giữ ghế, xoá thì gỡ khỏi hàng (E7).
+  - AI: Aurora tối đa ~10 phút / lô, không tự đổi model khi máy chủ treo (B4); model tiền tố lạ báo lỗi (B5); để trống
+    model không dùng giá trị cũ (B6); phần «suy nghĩ» không thành câu trả lời (B7); Trợ lý chạy được với nhà không có
+    tools (B8); bắt model đánh số lệch ±1 (B9); lưu AI máy / nhà tùy chỉnh đánh thức job chờ soát (B10); lưu cấu hình
+    có khoá (B11); pair_fill giữ model chính (B12); đổi tên nhà tùy chỉnh giữ giới hạn (B13).
+  - ASR: mốc ForcedAligner không trôi vì dấu câu (C4); nano_fa không dùng kết quả Nano dở / audio cũ (C6); Paraformer
+    --slice không trùng câu (C8).
+  - YouTube: kênh mất / hết hạn đăng nhập báo rõ, không đăng nhầm kênh (D6, D12); 3 nút gộp phim của films_ui chạy
+    trên server (D8); render lại thì đăng lại đủ phần (D10); công tắc Tự đăng films_ui đúng (D11); không xoá phim đang
+    đăng (D13); kênh sau lỗi không kẹt «đang đăng» (D12).
+  - Giao diện: báo đúng khi Chạy job đã xong (E3); lưu cookie Bilibili không báo lỗi giả (E4); số tập đúng khi chọn
+    một phần (E5); lỗi tạo job có chi tiết, hộp xoá phim có tên (E8); Test BQ không cần ổ Z: (E2).
+  - Thư viện: sidecar không dùng chung hàng gộp V2 (F2); tải thêm tập sau gộp → «cần gộp lại» (F3); phim ngoài thư mục
+    gốc thao tác được (F4); hai hàng gộp không gộp cùng bộ (F5); gộp feeder không trộn copy/encode (F6); nhận «đã làm»
+    qua junction (F7); Canva theo instance (F8); ffmpeg gộp có timeout, khoá preflight không ăn CPU, migrate_work theo
+    instance (F9).
 - **Sửa đợt 2 sau soát lỗi** (`docs/fixes/2026-11-29-bughunt-dot2.md`). **Cần restart server.**
   - C3 Fun-ASR-Nano không còn nuốt lỗi từng đoạn: thử lại (hết VRAM → dọn VRAM), mất > 2% thoại
     (`ASR_MAX_FAILED_RATIO`) / hết VRAM / lỗi VAD → bước ASR lỗi thay vì «xong» thiếu câu.
