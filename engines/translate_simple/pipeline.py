@@ -218,7 +218,7 @@ def _review_missing(store: ScriptStore, pv: PlanView, plan: dict, flags: dict, *
     if got:
         post.apply(store, plan, got)
         done_i = {int(r["i"]) for r in got}
-        new_f = validate.validate(store.rows, pv, cfg.conf_min(), only=done_i)
+        new_f = validate.validate(store.rows, pv, cfg.conf_min(), only=done_i, lang=store.lang)
         flags = {i: f for i, f in flags.items() if i not in done_i}
         flags.update(new_f)
     info = {"n": len(left), "ok": len(got), "lots": st.get("lots", 0)}
@@ -348,7 +348,8 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
     cfg.live_begin()
     try:
         # 2) plan (V6 không dịch thô NMT — AI dịch thẳng ở bước soát)
-        plan, dinfo = stage_draft.run(store, segments, target, force=force, progress=prog)
+        from core import lang as _lang
+        plan, dinfo = stage_draft.run(store, segments, _lang.name(target), force=force, progress=prog)
         plan_bad = stage_draft.plan_failed(plan)
         if plan_bad:
             dinfo["plan_failed"] = plan_bad
@@ -382,7 +383,7 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
         if rereview_left:
             rstats["rereview_left"] = rereview_left
             store.note("review", None, f"soát lại CHƯA xong: {rereview_left}/{rstats.get('n_todo')} câu giữ bản cũ")
-        if cfg.pair_fill():
+        if cfg.pair_fill() and store.lang != "en":      # bổ sung cặp XƯNG HÔ — chỉ tiếng Việt
             from . import pair_fill
             pf = pair_fill.run(store.rows, pv, model=cfg.pair_fill_model(wd), conf_review=cfg.conf_min(),
                                min_n=cfg.pair_fill_min(), conf_min=cfg.pair_fill_conf(), stop_check=stop_check)
@@ -395,7 +396,7 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
             rstats.update(extra)
         # 4) hậu kỳ tất định + kiểm
         post.apply(store, plan)
-        flags = validate.validate(store.rows, pv, cfg.conf_min())
+        flags = validate.validate(store.rows, pv, cfg.conf_min(), lang=store.lang)
         store.write()
         prog(f"kiểm: {len(flags)} câu bị cờ", force_write=True)
         # 5) vá câu bị cờ (bỏ qua khi cloud chết hẳn: review không lô nào qua)

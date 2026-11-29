@@ -66,7 +66,7 @@ def test_truncated_lot_split_immediately(monkeypatch):
             raise sr.BadOutput("JSON hỏng/cụt (len=9000)")
         return {i: {"vi": f"v{i}", "conf": 0.9} for i in want}
     monkeypatch.setattr(sr, "call_llm", fake_call)
-    monkeypatch.setattr(sr, "build_prompt", lambda lot, b, a, pv, film=None: ("s", "u"))
+    monkeypatch.setattr(sr, "build_prompt", lambda lot, b, a, pv, film=None, **k: ("s", "u"))
     monkeypatch.setattr(sr, "apply_result", lambda store, rows, job, res, step, done: done.update(job["pos"]) or len(res))
     monkeypatch.setattr(cfg, "workers_for", lambda m: 1)
     st = sr.run(Store(), pv=None, model="keyora/x", batch=40, film=None)

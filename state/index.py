@@ -71,9 +71,15 @@ def summarize(job_id: str, data: dict) -> dict[str, Any]:
         "stop_note": (str(((data.get("last_stop") or {}).get("why")) or "")[:200]) if status == "pending" else "",
         # 2026-11-21: kênh YouTube sẽ tự đăng khi render xong (mỗi job một kênh)
         "publish_to": _publish_label(data.get("publish_to")),
+        "lang": _lang_code(req.get("target")),          # 2026-11-30: ngôn ngữ đích (vi | en)
         "yt_url": data.get("yt_url") or "",
         "updated_at": data.get("updated_at"),
     }
+
+
+def _lang_code(target) -> str:
+    from core import lang as _lang
+    return _lang.code(target)
 
 
 class JobIndex:

@@ -45,6 +45,9 @@ class ScriptStore:
         self.path = self.work_dir / SCRIPT
         self.trace_path = self.work_dir / TRACE
         self.rows: list[dict] = []
+        # 2026-11-30: ngôn ngữ đích của job (core/lang: "vi" | "en") — prompt / kiểm câu theo ngôn ngữ
+        from core import lang as _lang
+        self.lang = _lang.of_work_dir(self.work_dir)
         self._lock = threading.RLock()
 
     # ------------------------------------------------------------------ đọc/dựng

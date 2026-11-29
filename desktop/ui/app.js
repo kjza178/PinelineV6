@@ -105,8 +105,8 @@ function rowHtml(j) {
   // tên bộ (hợp tập Bilibili): bản Việt nếu đã dịch, cắt 1 dòng — đủ tên (kèm bản gốc) khi rê chuột
   const gTip = j.group_title_orig && j.group_title_orig !== j.group_title ? `${j.group_title}\n${j.group_title_orig}` : j.group_title;
   // 2026-11-21: kênh YouTube tự đăng khi xong / đã đăng
-  const pub = j.yt_url ? '<span class="q pub">✓ đã đăng YouTube</span>'
-    : (j.publish_to ? `<span class="q pub" title="Render xong tự đăng lên kênh này">▶ YT: ${esc(j.publish_to)}</span>` : "");
+  const pub = (j.lang === "en" ? '<span class="q" title="Dịch + lồng tiếng tiếng Anh">EN</span>' : "") + (j.yt_url ? '<span class="q pub">✓ đã đăng YouTube</span>'
+    : (j.publish_to ? `<span class="q pub" title="Render xong tự đăng lên kênh này">▶ YT: ${esc(j.publish_to)}</span>` : ""));
   const grp = j.group_title ? `<span class="grp" title="Bộ: ${esc(gTip)}"><span class="grp-name">${esc(j.group_title)}</span>${j.group_index ? ` · tập ${esc(j.group_index)}${j.group_total ? "/" + esc(j.group_total) : ""}` : ""}</span>` : "";
   const note = j.status === "held" ? `${j.held_at || ""} ${j.hold_reason || ""}`.trim()
     : j.status === "failed" ? `Lỗi ở ${STAGE_VI[j.failed_stage] || j.failed_stage || "?"}${j.error ? ": " + j.error : ""}` : (j.cur_text || (queue.current === j.job_id && queue.phase ? queue.phase : "") || (j.stop_note ? "Đã dừng: " + j.stop_note : ""));
@@ -301,7 +301,7 @@ function paintDetail(err) {
   const held = j.status === "held";
   $("#d-top").innerHTML = `
     <div class="d-head"><h2 title="${esc(j.job_id)}">${esc(j.title)}</h2><button class="btn ghost sm" data-act="close" title="Đóng">✕</button></div>
-    <div class="d-id">${badge(j.status)}${inQueue(j.job_id) ? '<span class="tag info">trong hàng chờ</span>' : ""}<span>${esc(j.job_id)}</span></div>
+    <div class="d-id">${badge(j.status)}${j.lang === "en" ? '<span class="tag info" title="Dịch + lồng tiếng tiếng Anh (OmniVoice)">EN</span>' : ""}${inQueue(j.job_id) ? '<span class="tag info">trong hàng chờ</span>' : ""}<span>${esc(j.job_id)}</span></div>
     ${running && j.cur_text ? `<div class="sub">${esc(j.cur_text)}</div>` : ""}
     ${held ? `<div class="hold"><b>Đang tạm dừng${j.held_at ? ` ở bước ${esc(j.held_at)}` : ""}</b><br>${esc(j.hold_reason || "")}</div>` : ""}
     ${err ? `<div class="err">Không đọc được chi tiết: ${esc(err)}</div>` : ""}
@@ -817,7 +817,7 @@ async function newCreate(btn) {
   const parts = newSel(); if (!parts.length) return;
   return act(btn, "", async () => {
     btn.textContent = "Đang tạo…";
-    const r = await api("POST", "/api/v6/jobs/from-link", { url: newPrev.url, parts: parts.map((p) => ({ url: p.url, title: p.title, index: p.index, total: p.total })), group_title: newPrev.title });
+    const r = await api("POST", "/api/v6/jobs/from-link", { url: newPrev.url, parts: parts.map((p) => ({ url: p.url, title: p.title, index: p.index, total: p.total })), group_title: newPrev.title, target: newLang() });
     const pub = await newAssignPub(r.job_ids);
     $("#dlg-new").close(); $("#new-src").value = ""; newReset();
     say(`Đã tạo ${r.count} job${r.skipped?.length ? ` · bỏ qua ${r.skipped.length} tập đã có` : ""}${pub}`);
@@ -825,6 +825,13 @@ async function newCreate(btn) {
 }
 $("#new-src").addEventListener("input", newReset);
 
+// 2026-11-30: ngôn ngữ đích của job (Tiếng Việt | English) — nhớ lựa chọn lần trước
+function newLang() {
+  const v = $("#new-lang")?.value || "Tiếng Việt";
+  try { localStorage.setItem("pl_new_lang", v); } catch (e) { /* trình duyệt chặn lưu → chỉ không nhớ */ }
+  return v;
+}
+try { const v = localStorage.getItem("pl_new_lang"); if (v && $("#new-lang")) $("#new-lang").value = v; } catch (e) { /* bỏ qua */ }
 // ── File trên máy: chọn file / thư mục (hộp chọn của Windows qua server) → /api/jobs/local-batch ──
 let newPaths = [];
 function newTab(t) {
@@ -855,7 +862,7 @@ $("#new-local-ok").addEventListener("click", (e) => {
   act(e.currentTarget, "", async () => {
     e.currentTarget.textContent = "Đang tạo job (chép / đọc file)…";
     try {
-      const r = await api("POST", "/api/jobs/local-batch", { paths: newPaths, move: $("#new-move").checked });
+      const r = await api("POST", "/api/jobs/local-batch", { paths: newPaths, move: $("#new-move").checked, target: newLang() });
       const n = (r.job_ids || []).length, errs = r.errors || [];
       if (!n) throw new Error(errs[0] || "không tạo được job nào");
       const pub = await newAssignPub(r.job_ids);

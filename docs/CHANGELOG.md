@@ -1,6 +1,16 @@
 # CHANGELOG — V6
 
 ## 2026-11-30
+- **Dịch + lồng tiếng TIẾNG ANH** (mỗi job chọn ở «Thêm job» → «Dịch sang»: Tiếng Việt | English; nhớ lựa chọn).
+  `core/lang.py` (request.target chuẩn hoá «Tiếng Việt» / «English»). Dịch simple: bộ prompt tiếng Anh
+  (`stage_review.SYSTEM_PROMPT_EN` / `REPAIR_PROMPT_EN`, cùng schema JSON — trường `vi` = bản dịch đích), lập hồ sơ nhân
+  vật «Trung → English» (tên nhân vật/thuật ngữ tiếng Anh); bỏ luật riêng tiếng Việt khi EN: kiểm xưng hô, bổ sung cặp
+  xưng hô, gợi ý thành ngữ VI, chuẩn số «10 000». Lồng tiếng: VieNeu chỉ đọc tiếng Việt → job EN tự dùng OmniVoice với
+  `language="English"` + model đa ngôn ngữ `OMNI_MODEL_EN` (mặc định `k2-fsa/OmniVoice`, 600+ ngôn ngữ, clone giọng);
+  kiểm nghe lại (whisper) theo ngôn ngữ đích. Danh sách / chi tiết job có nhãn EN. Đo thật prompt EN qua relay Keyora:
+  deepseek-v4.1-flash và glm-5.3-flash đều 20/20 câu, đúng tên/thuật ngữ. **Chưa thử giọng OmniVoice English trên
+  máy Windows** (cần tải model k2-fsa/OmniVoice). Chưa đổi: dịch tên phim (title_vi) và metadata YouTube vẫn tiếng Việt.
+  **Cần restart server.**
 - **Đăng YouTube song song:** 1 video lên NHIỀU kênh cùng lúc và NHIỀU video lên 1 kênh cùng lúc. Mỗi lượt = cặp
   (job, kênh): khoá riêng `work/<job>/.upload.<kênh>.lock`; khoá toàn cục thành `YT_UPLOAD_CONCURRENCY` ô (1–4, mặc định
   2; Phim đã làm → «Cùng lúc»). Hàng đăng chạy tối đa N lượt song song (trước: tuần tự 1 video). Cùng 1 cặp không

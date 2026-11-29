@@ -3049,7 +3049,8 @@ def _create(url: str, target: str, cookies_from_browser: str | None,
     work_dir = WORK_ROOT / job_id
     work_dir.mkdir(parents=True, exist_ok=True)
     m = Manifest(work_dir)
-    req = {"url": url, "target": target, "cookies_from_browser": cookies_from_browser}
+    from core import lang as _lang          # 2026-11-30: «Tiếng Việt» | «English» (chuẩn hoá tên)
+    req = {"url": url, "target": _lang.name(target), "cookies_from_browser": cookies_from_browser}
     if group:
         req.update(group)
     m.data["request"] = req
@@ -3069,10 +3070,11 @@ def _create_local_shell(target: str, *, job_key: str, title: str | None = None,
     work_dir = WORK_ROOT / job_id
     work_dir.mkdir(parents=True, exist_ok=True)
     m = Manifest(work_dir)
+    from core import lang as _lang          # 2026-11-30: «Tiếng Việt» | «English» (chuẩn hoá tên)
     req = {
         "url": None,
         "local": True,
-        "target": target,
+        "target": _lang.name(target),
         "title": title,
         "orig_path": orig_path,
     }

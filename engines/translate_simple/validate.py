@@ -174,7 +174,7 @@ def _name_missing(zh: str, vi: str, pv: PlanView) -> list[str]:
     return out
 
 
-def check_row(r: dict, pv: PlanView, conf_min: float) -> list[dict]:
+def check_row(r: dict, pv: PlanView, conf_min: float, lang: str = "vi") -> list[dict]:
     """Trả list cờ {code, why} cho 1 hàng (manual / câu rác junk=1 → không cờ)."""
     if is_manual(r) or r.get("junk"):
         return []
@@ -191,7 +191,7 @@ def check_row(r: dict, pv: PlanView, conf_min: float) -> list[dict]:
             conf = float(r.get("s_conf") or 0)
         except (TypeError, ValueError):
             conf = 0.0
-    if conf >= conf_min:
+    if conf >= conf_min and lang != "en":          # xưng hô là luật tiếng Việt — tiếng Anh không kiểm
         pr = pv.pair(r.get("s_spk"), r.get("s_to"))
         if pr:
             bad = pronoun_violations(vi, pr["self"], pr["call"])
@@ -205,7 +205,8 @@ def check_row(r: dict, pv: PlanView, conf_min: float) -> list[dict]:
     return flags
 
 
-def validate(rows: list[dict], pv: PlanView, conf_min: float, *, only: set | None = None) -> dict[int, list[dict]]:
+def validate(rows: list[dict], pv: PlanView, conf_min: float, *, only: set | None = None,
+             lang: str = "vi") -> dict[int, list[dict]]:
     """Gắn row['s_flags'] (mã) và trả {i: [cờ]} cho các câu có cờ. only = chỉ kiểm các i này."""
     out: dict[int, list[dict]] = {}
     for r in rows:
@@ -215,7 +216,7 @@ def validate(rows: list[dict], pv: PlanView, conf_min: float, *, only: set | Non
             continue
         if only is not None and ii not in only:
             continue
-        fl = check_row(r, pv, conf_min)
+        fl = check_row(r, pv, conf_min, lang)
         if fl:
             r["s_flags"] = [f["code"] for f in fl]
             out[ii] = fl

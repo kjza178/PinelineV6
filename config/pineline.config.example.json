@@ -17,6 +17,7 @@
   "OMNI_CWD": "D:/OmniVoiceStudio-v2",
   "HF_HOME": "D:/AI_CACHE",
   "OMNI_MODEL": "splendor1811/omnivoice-vietnamese",
+  "OMNI_MODEL_EN": "k2-fsa/OmniVoice",
   "VIENEU_DEVICE": "cuda",
   "OMNI_DEVICE": "cuda",
   "VIENEU_BATCH": "16",
