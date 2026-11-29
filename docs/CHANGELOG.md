@@ -1,6 +1,11 @@
 # CHANGELOG — V6
 
 ## 2026-11-30
+- **Cài / kiểm OmniVoice cho lồng tiếng Anh:** `scripts\install_omnivoice.bat` (`scripts/install/install_omnivoice.py`):
+  dùng lại môi trường OmniVoice đang chạy (không cài đè) hoặc tạo `..\omnivoice_env` (torch cu128 + omnivoice), tải sẵn
+  model Việt + `k2-fsa/OmniVoice`, đọc thử 1 câu tiếng Anh qua đúng worker Pineline, ghi cấu hình. `check_env`: mục
+  «OmniVoice (python)» (import được không, GPU hay CPU) + «OmniVoice model tiếng Việt / tiếng Anh» (đã tải chưa).
+  `install.py` ghi `OMNI_MODEL_EN` + nhắc chạy script. `docs/SETUP_MAY_MOI.md` mục 3b.
 - **Dịch + lồng tiếng TIẾNG ANH** (mỗi job chọn ở «Thêm job» → «Dịch sang»: Tiếng Việt | English; nhớ lựa chọn).
   `core/lang.py` (request.target chuẩn hoá «Tiếng Việt» / «English»). Dịch simple: bộ prompt tiếng Anh
   (`stage_review.SYSTEM_PROMPT_EN` / `REPAIR_PROMPT_EN`, cùng schema JSON — trường `vi` = bản dịch đích), lập hồ sơ nhân

@@ -39,6 +39,19 @@ Model `chatgpt/...` (plan, review, pass1, agent…) gọi Aurora: `AURORA_BASE_U
 ("Không tới được Aurora/ChatGPT … đổi PLAN_MODEL/…") — Pineline không tự đổi model ngầm.
 Doctor liệt kê key nào đang dùng `chatgpt/...`.
 
+## 3b. OmniVoice — lồng tiếng thứ 2 (BẮT BUỘC cho job tiếng Anh)
+
+VieNeu chỉ đọc tiếng Việt. Job «Dịch sang: English» lồng tiếng bằng OmniVoice với model đa ngôn ngữ `k2-fsa/OmniVoice`.
+
+```bat
+scripts\install_omnivoice.bat
+```
+- Đã có `OMNI_PY` chạy được (`import omnivoice`) → dùng lại, KHÔNG cài đè; chưa có → tạo `..\omnivoice_env` (torch
+  cu128 cho RTX 50; `--cuda cu126` driver cũ; `--cpu` không GPU). `--upgrade` cập nhật gói omnivoice.
+- Tải sẵn `OMNI_MODEL` (tiếng Việt) + `OMNI_MODEL_EN` (tiếng Anh) vào `HF_HOME`; đọc thử 1 câu tiếng Anh bằng giọng
+  clone đầu tiên → `scratch\omnivoice_test_en.wav`; ghi `OMNI_PY / OMNI_CWD / OMNI_DEVICE / OMNI_MODEL_EN`.
+- Kiểm: `python scripts\check_env.py` (mục «OmniVoice …»).
+
 ## 4. Hongguo (tuỳ chọn — chỉ khi dùng tải Hongguo)
 
 Hongguo Downloader HTTP API: `HONGGUO_BASE_URL` (mặc định `http://127.0.0.1:8000`). Thư viện phim: `LIBRARY_DIR`
