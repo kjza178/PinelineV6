@@ -24,3 +24,27 @@ def test_load_missing_file_clears_foreign_queue(tmp_path, monkeypatch):
             q._opts_by_job.clear()
             q._opts_by_job.update(saved[1])
             q._paused = saved[2]
+
+
+def test_e6_any_queue_change_notifies(tmp_path, monkeypatch):
+    """E6: thêm / gỡ job từ bất kỳ đường nào → hook báo hàng chờ đổi (server → SSE queue.changed)."""
+    monkeypatch.setattr(q, "WORK_ROOT", tmp_path)
+    (tmp_path / "jE").mkdir()
+    (tmp_path / "jE" / "manifest.json").write_text(json.dumps({"stages": {}}), encoding="utf-8")
+    monkeypatch.setattr(q, "_ensure_worker_unlocked", lambda: None)
+    monkeypatch.setattr(q, "is_wired_done", lambda wd: False)
+    got = []
+    monkeypatch.setattr(q, "_change_hook", got.append)
+    monkeypatch.setattr(q, "_last_sig", None)
+    saved = list(q._q)
+    try:
+        q._q[:] = []
+        q.queue_add(["jE"], opts={})
+        assert got and got[-1]["queue"] == ["jE"]
+        n = len(got)
+        q.queue_add(["jE"], opts={})          # không đổi gì → không báo lại
+        assert len(got) == n
+    finally:
+        with q._lock:
+            q._q[:] = saved
+            q._opts_by_job.pop("jE", None)

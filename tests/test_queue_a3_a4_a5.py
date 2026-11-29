@@ -124,3 +124,22 @@ def test_a8_run_job_already_in_paused_queue_resumes(tmp_path, monkeypatch):
         with q._lock:
             q._q[:] = []
             q._paused = None
+
+
+def test_e7_delete_refuses_seat_holder_and_dequeues(tmp_path, monkeypatch):
+    _job(tmp_path, "jdel")
+    _job(tmp_path, "jseat")
+    q = server.job_queue
+    monkeypatch.setattr(q, "_save", lambda: True)
+    with q._lock:
+        q._q[:] = ["jdel"]
+        q._current = "jseat"
+    try:
+        r = server.delete_job("jseat")
+        assert getattr(r, "status_code", 200) == 409 and (tmp_path / "jseat").is_dir()
+        r = server.delete_job("jdel")
+        assert r["deleted"] == "jdel" and "jdel" not in q._q
+    finally:
+        with q._lock:
+            q._q[:] = []
+            q._current = None

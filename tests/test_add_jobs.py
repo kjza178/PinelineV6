@@ -70,3 +70,16 @@ def test_desktop_add_dialog_wired():
               "/api/jobs/local-batch", "/api/v6/bili/cookie", "new-ck-save"):
         assert n in js, n
     assert 'name="new-tab"' in html and 'data-pane="bili"' in html and 'id="new-pick-files"' in html
+
+
+def test_e5_subset_keeps_real_episode_number(srv):
+    """E5: chọn tập 5, 7 trong 10 tập → group_index 5, 7 (trước: 1, 2)."""
+    parts = [{"url": f"https://www.bilibili.com/video/BV1xx411c7mD?p={i}", "title": f"P{i}", "index": i} for i in (5, 7)]
+    srv.created.clear()
+    add_jobs.create("https://www.bilibili.com/video/BV1xx411c7mD", parts, "Bộ A")
+    assert [c[1]["group_index"] for c in srv.created] == [5, 7]
+    assert srv.created[0][1]["group_total"] == 7
+    parts = [dict(p, total=10, url=p["url"] + "x") for p in parts]
+    srv.created.clear()
+    add_jobs.create("https://www.bilibili.com/video/BV1xx411c7mD", parts, "Bộ A")
+    assert srv.created[0][1]["group_total"] == 10

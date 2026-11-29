@@ -37,7 +37,10 @@ async function api(method, url, body) {
   try { data = await r.json(); } catch (_) { /* thân không phải JSON */ }
   if (!r.ok || (data && data.error)) {
     const d = data && (data.error || data.detail);
-    throw new Error(typeof d === "string" ? d : (d ? JSON.stringify(d) : `HTTP ${r.status}`));
+    let msg = typeof d === "string" ? d : (d ? JSON.stringify(d) : `HTTP ${r.status}`);
+    // E8 (2026-11-29): kèm chi tiết server gửi (vd tạo job từ file: lý do từng file) — trước chỉ «không tạo được job nào»
+    if (data && Array.isArray(data.details) && data.details.length) msg += ": " + data.details.slice(0, 3).join("; ") + (data.details.length > 3 ? ` (+${data.details.length - 3})` : "");
+    throw new Error(msg);
   }
   return data;
 }
@@ -53,10 +56,25 @@ function say(text, kind = "ok") {
 // Chạy 1 thao tác của nút: khoá nút trong lúc chờ (chống bấm trùng), báo kết quả.
 async function act(btn, okText, fn) {
   if (btn) btn.disabled = true;
-  try { await fn(); if (okText) say(okText); } catch (e) { say("Lỗi: " + e.message, "err"); } finally {
+  try { const r = await fn(); if (typeof r === "string") { if (r) say(r); } else if (okText) say(okText); } catch (e) { say("Lỗi: " + e.message, "err"); } finally {
     if (btn) btn.disabled = false;
     syncToolbar();
   }
+}
+
+// E3 (2026-11-29): xếp hàng → câu báo theo KẾT QUẢ thật. Job đã xong bị server bỏ qua (skip_done) — trước vẫn báo
+// «Đã xếp vào hàng chờ» mà không có gì chạy.
+async function enqueueIds(ids) {
+  const r = await api("POST", "/api/queue/jobs", { job_ids: ids });
+  const q = (r && r.queued) || [], done = (r && r.skipped_done) || [], miss = (r && r.skipped_missing) || [];
+  const inq = ids.filter((x) => !q.includes(x) && !done.includes(x) && !miss.includes(x));
+  const parts = [];
+  if (q.length) parts.push(`đã xếp ${q.length} job vào hàng chờ`);
+  if (inq.length) parts.push(`${inq.length} job đã có trong hàng${r && r.resumed_from_pause ? " (đã gỡ tạm dừng)" : ""}`);
+  if (done.length) parts.push(`${done.length} job đã xong — không chạy lại (muốn làm lại bước nào: mở job → «Làm lại»)`);
+  if (miss.length) parts.push(`${miss.length} job không còn trên đĩa`);
+  const msg = parts.join(" · ") || "không có job nào được xếp";
+  return msg.charAt(0).toUpperCase() + msg.slice(1);
 }
 
 // Gộp nhịp: nhiều lời gọi trong `ms` → chạy 1 lần cuối (không dùng vòng hẹn giờ lặp).
@@ -701,7 +719,7 @@ async function detailAction(btn) {
     const body = { voice: f.voice.value || null, speed: Number(f.speed.value) || null, engine: f.engine.value || null };
     return act(btn, "Đã lưu giọng cho job này", async () => { await api("POST", `/api/jobs/${enc}/tts-voice`, body); await loadDetail(id); });
   }
-  if (a === "enqueue") return act(btn, "Đã xếp vào hàng chờ", async () => { await api("POST", "/api/queue/jobs", { job_ids: [id] }); await refreshQueue(); });
+  if (a === "enqueue") return act(btn, "", async () => { const m = await enqueueIds([id]); await refreshQueue(); return m; });
   if (a === "resume") return act(btn, "Đã gỡ tạm dừng, chạy tiếp", async () => { await api("POST", "/api/agent/resume/" + enc); await refreshQueue(); });
   if (a === "stop") return act(btn, "Đã gửi lệnh dừng", async () => { await api("POST", `/api/jobs/${enc}/stop`); await refreshQueue(); });
   if (a === "reveal") return act(btn, "", () => api("POST", `/api/jobs/${enc}/reveal`));
@@ -737,7 +755,7 @@ function newPaint() {
   const ck = d.cookie;
   const cookieLine = d.platform !== "bilibili" ? "" : ck?.login?.is_login
     ? `<span class="tag ok">Đăng nhập: ${esc(ck.login.uname)}${ck.login.vip ? " · " + esc(ck.login.vip) : ""}</span>`
-    : `<span class="tag warn" title="${esc(ck?.error || "")}">${ck?.has_cookie ? "Cookie Bilibili hết hạn" : "Chưa đăng nhập Bilibili"} — chất lượng bị giới hạn (thường ≤480P/720P)</span>
+    : `<span class="tag warn" title="${esc(ck?.check_error || ck?.error || "")}">${ck?.has_cookie ? "Cookie Bilibili hết hạn" : "Chưa đăng nhập Bilibili"} — chất lượng bị giới hạn (thường ≤480P/720P)</span>
       <details class="more new-ck"><summary>Dán cookie Bilibili</summary><div class="inner">
         <p class="sub">Trình duyệt đã đăng nhập bilibili.com → Cookie-Editor → Export JSON → dán. Hoặc <code>SESSDATA=…; bili_jct=…</code>. Lưu trên máy (thư mục cookies).</p>
         <textarea id="new-ck" rows="3" placeholder='[{"name":"SESSDATA","value":"…"}, …]'></textarea>
@@ -799,7 +817,7 @@ async function newCreate(btn) {
   const parts = newSel(); if (!parts.length) return;
   return act(btn, "", async () => {
     btn.textContent = "Đang tạo…";
-    const r = await api("POST", "/api/v6/jobs/from-link", { url: newPrev.url, parts: parts.map((p) => ({ url: p.url, title: p.title })), group_title: newPrev.title });
+    const r = await api("POST", "/api/v6/jobs/from-link", { url: newPrev.url, parts: parts.map((p) => ({ url: p.url, title: p.title, index: p.index, total: p.total })), group_title: newPrev.title });
     const pub = await newAssignPub(r.job_ids);
     $("#dlg-new").close(); $("#new-src").value = ""; newReset();
     say(`Đã tạo ${r.count} job${r.skipped?.length ? ` · bỏ qua ${r.skipped.length} tập đã có` : ""}${pub}`);
@@ -870,7 +888,7 @@ async function paintBili(check = true) {
     const lg = d.login;
     st.innerHTML = !d.has_cookie ? '<span class="tag warn">Chưa có cookie</span> — tải ở chế độ khách (thường tối đa 480P/720P).'
       : lg?.is_login ? `<span class="tag ok">Đã đăng nhập</span> ${esc(lg.uname)}${lg.vip ? ` · <b>${esc(lg.vip)}</b>` : " · tài khoản thường (≤1080P)"} <span class="mut small">· file ${esc(d.file)}</span>`
-      : `<span class="tag bad">Cookie hết hạn / không hợp lệ</span>${d.error ? ` <span class="mut small">${esc(d.error)}</span>` : ""} — dán cookie mới.`;
+      : `<span class="tag bad">Cookie hết hạn / không hợp lệ</span>${(d.check_error || d.error) ? ` <span class="mut small">${esc(d.check_error || d.error)}</span>` : ""}${d.check_error ? " — thử «Kiểm lại» sau." : " — dán cookie mới."}`;
   } catch (e) { st.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 }
 $("#bili-save").addEventListener("click", (e) => {
@@ -1761,7 +1779,7 @@ async function filmAction(btn) {
     });
   }
   if (btn.dataset.film === "delete") {
-    if (!confirm(`Xoá «${tr.cells[0].textContent}» khỏi thư viện?\n\nChỉ xoá dòng trong thư viện, không xoá thư mục job / video trên ổ.`)) return;
+    if (!confirm(`Xoá «${tr.cells[1].textContent.trim() || id}» khỏi thư viện?\n\nChỉ xoá dòng trong thư viện, không xoá thư mục job / video trên ổ.`)) return;
     return act(btn, "Đã xoá khỏi thư viện", async () => { await api("POST", "/films/delete", { job_ids: [id], delete_work: false }); loadFilms(); });
   }
   if (btn.dataset.film === "upload") return publishFilms([id], btn);
@@ -2339,6 +2357,8 @@ function connect() {
     } catch (_) { /* event không có text */ }
   });
   es.addEventListener("series.conflict", () => loadConflicts());
+  // E8: cấu hình đổi ở nơi khác (tab khác, Trợ lý AI, films_ui) → làm mới phần đang hiện phụ thuộc cấu hình
+  es.addEventListener("config.changed", () => { if (curView === "films") loadPubCfg(); });
   es.addEventListener("test_channel.changed", (e) => {      // đăng nhập kênh test xong (callback Google)
     const d = JSON.parse(e.data);
     say(`Đã đăng nhập kênh test${d.channel_title ? ": " + d.channel_title : ""}`);
@@ -2403,9 +2423,9 @@ $("#detail").addEventListener("keydown", (e) => {
 });
 const onScriptSearch = debounce(() => { scriptShown = PAGE; paintScript(false); }, 250);
 $("#detail").addEventListener("input", (e) => { if (e.target.id === "sc-q") { scriptQ = e.target.value.trim(); onScriptSearch(); } });
-$("#btn-enqueue").addEventListener("click", (e) => act(e.currentTarget, "Đã xếp vào hàng chờ", async () => {
-  await api("POST", "/api/queue/jobs", { job_ids: [...picked] });
-  picked.clear(); await refreshQueue();
+$("#btn-enqueue").addEventListener("click", (e) => act(e.currentTarget, "", async () => {
+  const m = await enqueueIds([...picked]);
+  picked.clear(); await refreshQueue(); return m;
 }));
 $("#btn-dequeue").addEventListener("click", (e) => act(e.currentTarget, "Đã gỡ khỏi hàng chờ", async () => {
   await api("POST", "/api/queue/jobs/remove", { job_ids: [...picked].filter(inQueue) });
@@ -2434,7 +2454,7 @@ $("#btn-retry-failed").addEventListener("click", (e) => {
   const ids = [...jobs.values()].filter((j) => j.status === "failed" && !inQueue(j.job_id)).map((j) => j.job_id);
   if (!ids.length) return;
   if (!confirm(`Xếp lại ${ids.length} job lỗi vào hàng chờ?\nMỗi job làm tiếp từ bước bị lỗi.`)) return;
-  act(e.currentTarget, `Đã xếp ${ids.length} job lỗi vào hàng chờ`, async () => { await api("POST", "/api/queue/jobs", { job_ids: ids }); await refreshQueue(); });
+  act(e.currentTarget, "", async () => { const m = await enqueueIds(ids); await refreshQueue(); return m; });
 });
 $("#btn-del-sel").addEventListener("click", (e) => {
   const ids = [...picked].filter((id) => jobs.get(id)?.status !== "running" && queue.current !== id);

@@ -40,7 +40,9 @@ def lib_root() -> Path:
     except Exception as e:  # noqa: BLE001
         print(f"[lib_check] lấy thư mục thư viện lỗi: {e} → LIBRARY_DIR", flush=True)
         return _machine.library_dir()
-SAMPLE_DIR = Path(_machine.setting("LIB_SAMPLE_DIR", "") or r"Z:\PinelineV2\data\samples")
+# E2 (2026-11-29): trước mặc định cứng Z:\PinelineV2\data\samples (cây V2) → máy không có Z: «Test BQ» lỗi; nay mặc
+# định trong cây này (data/samples), đổi được bằng key LIB_SAMPLE_DIR.
+SAMPLE_DIR = Path(_machine.setting("LIB_SAMPLE_DIR", "") or (Path(__file__).resolve().parents[1] / "data" / "samples"))
 YT_DIR = _machine.yt_uploader_dir()
 YT_QUEUE = YT_DIR / "queue_state.json"
 

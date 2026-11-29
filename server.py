@@ -7117,8 +7117,26 @@ def delete_job(job_id: str):
     # chặn path traversal: work_dir phải là con trực tiếp của root
     if work_dir.parent != root or not work_dir.is_dir():
         return JSONResponse({"error": "not found"}, status_code=404)
+    # E7 (2026-11-29): job đang chạy / đang giữ ghế hàng chờ (HOLD, chờ soát) → không xoá (luồng hàng chờ ghi lại
+    # manifest vào thư mục đã xoá); job đang CHỜ trong hàng → gỡ khỏi hàng trước khi xoá (trước: hàng chờ giữ id ma).
+    busy = _job_lineage_busy(job_id)
+    if not busy and _manifest_running(work_dir):
+        try:
+            _heal_stale_running(work_dir)       # «running» cũ không còn tiến trình → không chặn xoá
+        except Exception as e_h:  # noqa: BLE001
+            print(f"[delete] heal {job_id} lỗi: {e_h}", flush=True)
+        busy = _manifest_running(work_dir)
+    if busy or job_queue.queue_state().get("current") == job_id:
+        return JSONResponse({"error": f"job đang chạy / đang giữ ghế hàng chờ ({busy or 'giữ ghế'}) — bấm Dừng trước "
+                                      "rồi mới xoá"}, status_code=409)
     import core.film_db as _fdb
     dirs = _fdb.job_dirs_with_parts(WORK_ROOT, job_id)      # 2026-11-27: kèm part auto-split <job>_pNN
+    try:
+        in_q = [j for j in [job_id] + [d.name for d in dirs] if j in (job_queue.queue_state().get("queue") or [])]
+        if in_q:
+            job_queue.queue_remove(in_q)
+    except Exception as e_q:  # noqa: BLE001
+        print(f"[delete] gỡ {job_id} khỏi hàng chờ lỗi: {e_q}", flush=True)
     try:
         shutil.rmtree(work_dir)
     except Exception as e:  # noqa: BLE001
@@ -7243,6 +7261,19 @@ def _queue_phase_pub(job_id: str, text: str) -> None:
 
 job_queue.set_needs_human_hook(_queue_needs_human)
 job_queue.set_notify_hook(_queue_notify)
+
+
+def _queue_change_pub(state: dict) -> None:
+    """E6: mọi thay đổi hàng chờ → SSE queue.changed (UI tải lại hàng chờ — «chờ #n»)."""
+    try:
+        from events.bus import bus as _bus
+        _bus.publish("queue.changed", {"changed": True, "n": len(state.get("queue") or []),
+                                       "current": state.get("current")})
+    except Exception as e:  # noqa: BLE001
+        print(f"[queue] publish thay đổi: {e}", flush=True)
+
+
+job_queue.set_change_hook(_queue_change_pub)
 job_queue.set_phase_hook(_queue_phase_pub)
 
 

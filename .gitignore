@@ -60,3 +60,4 @@ data/series_meta/
 instances/*.local.json
 # Model FireRed tải về (scripts/install_firered_asr.bat) — lớn, không commit
 vendor/FireRedASR2S/pretrained_models/
+data/samples/

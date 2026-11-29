@@ -117,5 +117,8 @@ def status(session=None, check: bool = True) -> dict:
             from engines.bili import api
             out["login"] = api.nav(session or requests.Session(), api.headers(header()))
         except Exception as e:  # noqa: BLE001
-            out["error"] = f"không kiểm được với Bilibili: {e}"
+            # E4 (2026-11-29): «check_error», KHÔNG phải «error» — POST lưu cookie trả kèm status(); khoá «error» làm UI
+            # (api()) báo LỖI dù cookie đã lưu xong, chỉ là Bilibili không trả lời lúc kiểm.
+            print(f"[bili] kiểm cookie với Bilibili lỗi: {e}", flush=True)
+            out["check_error"] = f"không kiểm được với Bilibili: {e}"
     return out

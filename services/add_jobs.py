@@ -27,7 +27,9 @@ def inspect(url: str) -> dict:
     meta = expand_meta(url)
     parts = meta.get("parts") or [{"url": url, "title": meta.get("title")}]
     srv = _server()
-    for p in parts:
+    for k, p in enumerate(parts, 1):
+        p.setdefault("index", k)          # E5: số tập THẬT trong danh sách (chọn một phần không đánh lại 1..k)
+        p.setdefault("total", len(parts))
         jid = job_id_from_url(p["url"])
         p["job_id"] = jid
         p["exists"] = (srv.WORK_ROOT / jid / "manifest.json").is_file()
@@ -51,17 +53,24 @@ def create(url: str, parts: list[dict], group_title: str = "", target: str = "Ti
     parts = [p for p in parts or [] if str(p.get("url") or "").startswith("http")]
     if not parts:
         raise ValueError("chưa chọn tập nào")
+    def _idx(p, i):
+        try:
+            return max(1, int(p.get("index") or i))
+        except (TypeError, ValueError):
+            return i
+    idxs = [_idx(p, i) for i, p in enumerate(parts, 1)]
     group = None
     if len(parts) > 1:
         gid = hashlib.sha1((url or parts[0]["url"]).encode("utf-8")).hexdigest()[:10]
-        group = {"group_id": gid, "group_title": group_title or url, "group_total": len(parts)}
+        # E5 (2026-11-29): số tập = vị trí trong danh sách gốc (trước: thứ tự trong phần ĐÃ CHỌN → tập 5,7,9 thành 1,2,3)
+        group = {"group_id": gid, "group_title": group_title or url, "group_total": max(len(parts), max(idxs), *[_idx({"index": p.get("total")}, 0) for p in parts])}
     made, skipped = [], []
     for i, p in enumerate(parts, 1):
         jid = job_id_from_url(p["url"])
         if (srv.WORK_ROOT / jid / "manifest.json").is_file():
             skipped.append(jid)
             continue
-        g = {**group, "group_index": i, "part_title": p.get("title")} if group else None
+        g = {**group, "group_index": idxs[i - 1], "part_title": p.get("title")} if group else None
         made.append(srv._create(p["url"], target, None, g))
     return {"ok": bool(made), "job_ids": made, "skipped": skipped, "count": len(made)}
 

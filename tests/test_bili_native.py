@@ -196,3 +196,16 @@ def test_download_video_uses_native_then_falls_back(tmp_path, monkeypatch):
     monkeypatch.setattr(dl.yt_dlp, "YoutubeDL", YDL)
     r = dl.download_video("https://www.bilibili.com/video/BV1xx411c7mD", wd, force=True)
     assert called["url"].startswith("https://www.bilibili.com") and r["title"] == "Y"      # rơi xuống yt-dlp
+
+
+def test_e4_status_unreachable_uses_check_error(tmp_path, monkeypatch):
+    """E4: Bilibili không trả lời lúc kiểm → status() KHÔNG có khoá «error» (UI coi «error» là lưu thất bại)."""
+    from engines.bili import cookies, api
+    monkeypatch.setattr(cookies, "load", lambda: {"SESSDATA": "x"})
+    monkeypatch.setattr(cookies, "_files", lambda: [])
+
+    def boom(*a, **k):
+        raise ConnectionError("timeout")
+    monkeypatch.setattr(api, "nav", boom)
+    st = cookies.status(check=True)
+    assert "error" not in st and "timeout" in st["check_error"]

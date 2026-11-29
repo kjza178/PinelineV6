@@ -195,6 +195,32 @@ def hold_yield_sec() -> float:
         return 1800.0
 
 
+# E6 (2026-11-29): hàng chờ đổi (thêm / gỡ / sắp / chạy job kế / tạm dừng) từ BẤT KỲ đường nào (Phim chờ làm, Trợ lý
+# AI, feeder, route cũ) → báo UI. Trước chỉ vài route phát `queue.changed` → bảng job không cập nhật «chờ #n».
+_change_hook: Callable[[dict], None] | None = None
+_last_sig: tuple | None = None
+
+
+def set_change_hook(fn: Callable[[dict], None] | None) -> None:
+    global _change_hook
+    _change_hook = fn
+
+
+def _emit_change() -> None:
+    """Gọi trong _lock (từ _save). Chỉ báo khi nội dung hàng chờ thực sự đổi."""
+    global _last_sig
+    sig = (tuple(_q), _current, bool(_paused))
+    if sig == _last_sig:
+        return
+    _last_sig = sig
+    if _change_hook is None:
+        return
+    try:
+        _change_hook({"queue": list(_q), "current": _current, "paused": bool(_paused)})
+    except Exception as e:  # noqa: BLE001
+        print(f"[queue] báo hàng chờ đổi lỗi: {e}", flush=True)
+
+
 def set_notify_hook(fn: Callable[[str], None] | None) -> None:
     """Server gắn kênh báo (Telegram / event UI). Lỗi trong hook không ảnh hưởng hàng chờ."""
     global _notify_hook
@@ -458,6 +484,7 @@ def _save() -> bool:
     còn lại đứng tới khi có người xếp job mới. Hàng chờ trong bộ nhớ vẫn đúng → thử lại ngắn, hỏng thì ghi log và
     chạy tiếp; lần `_save` sau sẽ ghi bù. (Mất bản ghi đĩa chỉ ảnh hưởng nếu server chết đúng lúc đó.)"""
     global _save_failed
+    _emit_change()
     payload = {
         "queue": list(_q),
         "opts": dict(_opts),
