@@ -87,6 +87,13 @@ class Provider:
             print(f"[{self.name}] {self.env_prefix()}_{suffix}={raw!r} không phải số — bỏ qua", flush=True)
             return 0
 
+    def reasoning_effort(self) -> str:
+        """2026-11-29: «Mức suy nghĩ» (<ENV>_REASONING_EFFORT: low / medium / high / none…) gửi kèm mỗi lần gọi.
+        Đo thật với relay Keyora: glm-5.3-flash mặc định SUY NGHĨ rất dài — 20 câu đốt hết 16384 token, nội dung
+        rỗng; `thinking: disabled` / `enable_thinking: false` vẫn nghĩ; chỉ `reasoning_effort: low` tắt được.
+        Trống = không gửi (mặc định của model). Dịch vụ không nhận tham số → tự bỏ (_autofix_400)."""
+        return _cfg(f"{self.env_prefix()}_REASONING_EFFORT").strip().lower()
+
     def lot_max(self) -> int:
         """2026-11-29: «Lô tối đa (câu)» riêng nhà cung cấp (<ENV>_LOT_MAX) — vd dịch vụ trung gian giới hạn output
         (Keyora/DS-flash: lô 100 ổn, 150+ cụt). 0 = không giới hạn riêng (chỉ theo trần output)."""
@@ -145,6 +152,9 @@ def _autofix_400(payload: dict, text: str) -> bool:
     if "response_format" in payload and ("response_format" in t or "json_object" in t or "json mode" in t):
         payload.pop("response_format")
         return True
+    if "reasoning_effort" in payload and "reasoning" in t:
+        payload.pop("reasoning_effort")
+        return True
     return False
 
 
@@ -186,6 +196,9 @@ def chat_message(
         payload["tool_choice"] = tool_choice if tool_choice is not None else "auto"
     if provider.adjust is not None:
         provider.adjust(payload, model)
+    eff = provider.reasoning_effort()
+    if eff:
+        payload["reasoning_effort"] = eff
 
     url = f"{provider.base()}/chat/completions"
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}

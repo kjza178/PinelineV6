@@ -1249,7 +1249,8 @@ function aiProviderRow(p) {
     + `<label class="row small" title="max_tokens tối đa mỗi lần gọi (${esc(p.max_tokens_key)}). Lô dịch tự thu nhỏ cho vừa (~90 token/câu). Chỉ nâng khi model hỗ trợ — quá trần model, nhà cung cấp trả lỗi 400.">Trần output <input class="ai-maxtok" inputmode="numeric" size="7" value="${esc(p.max_tokens)}" placeholder="${esc(p.max_tokens_default)}"> token</label>`
     + `<label class="row small" title="Số lô dịch gửi CÙNG LÚC (${esc(p.concurrency_key)}). Cỡ lô tự tính = số câu ÷ số này (40–200 câu, không vượt trần output) để cả phim xong trong ~1 đợt.">Song song <input class="ai-conc" inputmode="numeric" size="4" value="${esc(p.concurrency)}" placeholder="${esc(p.concurrency_default)}"> request</label>`
     + `<label class="row small" title="Số câu TỐI ĐA mỗi lô (${esc(p.lot_max_key)}) — cho dịch vụ giới hạn output (lô to bị cụt). Trống = tự tính theo trần output.">Lô tối đa <input class="ai-lotmax" inputmode="numeric" size="5" value="${esc(p.lot_max ?? "")}" placeholder="tự"> câu</label>`
-    + `<label class="row small" title="Độ dài prompt TỐI ĐA dịch vụ nhận (${esc(p.in_cap_key)}) — phim dài tự chia chương cho vừa. Trống = không giới hạn riêng.">Trần input <input class="ai-incap" inputmode="numeric" size="7" value="${esc(p.in_cap ?? "")}" placeholder="—"> token</label></td>`
+    + `<label class="row small" title="Độ dài prompt TỐI ĐA dịch vụ nhận (${esc(p.in_cap_key)}) — phim dài tự chia chương cho vừa. Trống = không giới hạn riêng.">Trần input <input class="ai-incap" inputmode="numeric" size="7" value="${esc(p.in_cap ?? "")}" placeholder="—"> token</label>`
+    + `<label class="row small" title="reasoning_effort (${esc(p.reasoning_key)}). Model «suy nghĩ» dài đốt hết trần output → low.">Suy nghĩ <input class="ai-reason" size="7" value="${esc(p.reasoning_effort || "")}" placeholder="mặc định"></label></td>`
     + `<td><button type="button" class="btn sm" data-ai="models" title="Hỏi ${esc(p.label)} (GET /models) các model key này dùng được — cũng là cách kiểm tra key">Lấy danh sách model</button>`
     + `<div class="small ai-res ${p.models.length ? "mut" : ""}">${p.models.length ? `${p.models.length} model đã lấy` : ""}</div></td></tr>`;
 }
@@ -1296,7 +1297,7 @@ function aiCollect() {
     if (base !== p.base_url) pc.base_url = base;
     const mt = tr.querySelector(".ai-maxtok")?.value.trim() ?? "";
     if (mt !== String(p.max_tokens)) pc.max_tokens = mt;
-    for (const [cls, fld] of [[".ai-lotmax", "lot_max"], [".ai-incap", "in_cap"]]) {
+    for (const [cls, fld] of [[".ai-lotmax", "lot_max"], [".ai-incap", "in_cap"], [".ai-reason", "reasoning_effort"]]) {
       const v = tr.querySelector(cls)?.value.trim() ?? "";
       if (v !== String(p[fld] ?? "")) pc[fld] = v;
     }
@@ -1477,7 +1478,8 @@ function paintAISimple() {
         <div class="field"><div class="lbl"><b>Giới hạn của dịch vụ</b><span>Trần output mặc định 8192 do Pineline đặt — dịch vụ cho nhiều hơn thì nâng (lô tự to theo). Lô bị cụt → giảm «Lô tối đa». Trống = mặc định.</span></div>
           <div class="ctl"><div class="row-ctl"><label class="inline" title="max_tokens gửi mỗi lần gọi (${esc(pr?.max_tokens_key || "")}). Mặc định 8192 là trần do Pineline đặt, KHÔNG phải của dịch vụ — dịch vụ cho nhiều hơn (vd 16384) thì nâng lên, lô tự to theo.">Trần output <input id="prov-maxtok" inputmode="numeric" size="6" value="${esc(pr?.max_tokens ?? "")}" placeholder="8192"> token</label>
           <label class="inline">Lô tối đa <input id="prov-lotmax" inputmode="numeric" size="5" value="${esc(pr?.lot_max ?? "")}" placeholder="tự"> câu</label>
-          <label class="inline">Trần input <input id="prov-incap" inputmode="numeric" size="7" value="${esc(pr?.in_cap ?? "")}" placeholder="—"> token</label></div></div></div>
+          <label class="inline">Trần input <input id="prov-incap" inputmode="numeric" size="7" value="${esc(pr?.in_cap ?? "")}" placeholder="—"> token</label>
+          <label class="inline" title="reasoning_effort gửi kèm mỗi lần gọi (${esc(pr?.reasoning_key || "")}). Model hay «suy nghĩ» dài (vd GLM) đốt hết trần output vào phần suy nghĩ → chọn «low».">Suy nghĩ <select id="prov-reason">${[["", "mặc định"], ["low", "low (ít)"], ["none", "none"], ["minimal", "minimal"], ["medium", "medium"], ["high", "high"]].map(([v, t]) => `<option value="${v}"${(pr?.reasoning_effort || "") === v ? " selected" : ""}>${t}</option>`).join("")}</select></label></div></div></div>
         <div class="actions"><span class="grow"></span><button type="button" class="btn sm danger" id="prov-del">Xoá nhà cung cấp này</button></div>`;
     }
   } else if (p.id === "aurora") {
@@ -1606,7 +1608,7 @@ async function provSaveKey() {
   if (speed && pr && String(pr.concurrency) !== speed) pc.concurrency = speed;
   const base = $("#prov-base")?.value.trim();
   if (pr?.custom && base && base !== pr.base_url) pc.base_url = base;
-  for (const [id, fld] of [["#prov-maxtok", "max_tokens"], ["#prov-lotmax", "lot_max"], ["#prov-incap", "in_cap"]]) {
+  for (const [id, fld] of [["#prov-maxtok", "max_tokens"], ["#prov-lotmax", "lot_max"], ["#prov-incap", "in_cap"], ["#prov-reason", "reasoning_effort"]]) {
     const el = $(id);
     if (el && el.value.trim() !== String(pr?.[fld] ?? "")) pc[fld] = el.value.trim();
   }

@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-11-29
+- **«Suy nghĩ» (reasoning_effort) riêng từng nhà cung cấp** (`<ENV>_REASONING_EFFORT`; trang nhà cung cấp + bảng Nâng
+  cao). Đo thật relay Keyora (`docs/design/2026-11-29-keyora-bench.md`): glm-5.3-flash mặc định suy nghĩ dài — 20 câu
+  hết 16384 token, nội dung rỗng; chỉ `reasoning_effort: low` tắt được (thinking disabled / enable_thinking false /
+  none đều không). Dịch vụ không nhận tham số → tự bỏ rồi gửi lại. Bảng cỡ lô × trần output cho cả 2 model.
 - **Trần output (max_tokens) của nhà cung cấp tùy chỉnh chỉnh ngay ở trang nhà cung cấp** (trước chỉ ở bảng Nâng cao).
   Kiểm thực tế với relay Keyora (user): 8192 là trần Pineline tự gửi (`<ENV>_MAX_TOKENS`, mặc định 8192), không phải của
   relay — DS/GLM 16384 qua 150/150 câu. Nâng trần → lô tự to theo ((trần − 600) ÷ 90 câu). Phản hồi rác rất ngắn

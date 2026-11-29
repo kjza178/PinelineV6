@@ -79,3 +79,34 @@ def test_raise_output_cap_grows_lot_and_tiny_garbage_not_split(conf):
     assert film_context.lot_size("keyora/glm", object(), 150 * 32) == 150      # (16384−600)÷90 = 175 ≥ 150
     assert not sr._is_truncated(sr.BadOutput("JSON hỏng/cụt (len=30) · cuối='ok'"))
     assert sr._is_truncated(sr.BadOutput("JSON hỏng/cụt (len=24000)"))
+
+
+def test_reasoning_effort_sent_and_autodropped(conf, monkeypatch):
+    """Đo thật Keyora: glm-5.3-flash mặc định suy nghĩ dài (20 câu hết 16384 token, nội dung rỗng); chỉ
+    reasoning_effort=low tắt được → cài đặt «Suy nghĩ» riêng nhà cung cấp; dịch vụ không nhận → tự bỏ."""
+    from engines import providers
+    from engines.providers import _openai
+    ai_models.apply(providers_cfg={"keyora": {"reasoning_effort": "low", "api_key": "sk-test-1234"}})
+    with pytest.raises(ValueError, match="mức suy nghĩ"):
+        ai_models.apply(providers_cfg={"keyora": {"reasoning_effort": "max"}})
+    sent = []
+
+    class R:
+        def __init__(self, code, body):
+            self.status_code, self.text, self._b, self.headers = code, json.dumps(body), body, {}
+
+        def json(self):
+            return self._b
+
+        def raise_for_status(self):
+            pass
+
+    def post(url, headers=None, json=None, timeout=None):
+        sent.append(dict(json))
+        if len(sent) == 1:
+            return R(400, {"error": "unknown parameter reasoning_effort"})
+        return R(200, {"choices": [{"message": {"content": "ok"}}]})
+    monkeypatch.setattr(_openai.requests, "post", post)
+    p, bare = providers.resolve("keyora/glm-5.3-flash")
+    assert _openai.chat_text(p, bare, [{"role": "user", "content": "x"}], retries=1) == "ok"
+    assert sent[0]["reasoning_effort"] == "low" and "reasoning_effort" not in sent[1]

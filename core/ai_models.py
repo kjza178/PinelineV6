@@ -18,6 +18,7 @@ from typing import Callable
 
 MODEL_RE = re.compile(r"^(deepseek|alibaba|qwen|chatgpt|aurora|llama|local)/[\w.:\-]+$|^(local|llama|auto)$", re.I)
 AURORA_PREFIXES = ("chatgpt/", "aurora/")
+REASONING_LEVELS = ("none", "minimal", "low", "medium", "high")
 
 
 def _get(key: str) -> str:
@@ -308,6 +309,8 @@ def snapshot() -> dict:
                       "concurrency": p.concurrency(), "concurrency_default": p.default_concurrency,
                       "concurrency_key": f"{p.env_prefix()}_CONCURRENCY",
                       "lot_max": p.lot_max() or None, "lot_max_key": f"{p.env_prefix()}_LOT_MAX",
+                      "reasoning_effort": p.reasoning_effort() or "",
+                      "reasoning_key": f"{p.env_prefix()}_REASONING_EFFORT",
                       "in_cap": p.in_cap() or None, "in_cap_key": f"{p.env_prefix()}_MAX_INPUT_TOKENS",
                       "key_hint": _key_hint(k), "models": [f"{p.name}/{m}" for m in providers.cached_models(p)[1]],
                       "models_fetched_at": providers.cached_models(p)[0] or None})
@@ -385,11 +388,11 @@ def save_custom_provider(spec: dict, *, api_key: str | None = None, editing: str
             updates[f"{pre_new}_API_KEY"] = old.key()
         # B13 (2026-11-29): đổi tên → giữ MAX_TOKENS / CONCURRENCY đã chỉnh (trước bị xoá, về mặc định)
         from core.config import get as _cfg_get
-        for suf in ("MAX_TOKENS", "CONCURRENCY", "LOT_MAX", "MAX_INPUT_TOKENS"):
+        for suf in ("MAX_TOKENS", "CONCURRENCY", "LOT_MAX", "MAX_INPUT_TOKENS", "REASONING_EFFORT"):
             v = str(_cfg_get(f"{custom.env_prefix(editing)}_{suf}", "") or "").strip()
             if v:
                 updates[f"{pre_new}_{suf}"] = v
-        for suf in ("API_KEY", "BASE_URL", "MAX_TOKENS", "CONCURRENCY", "LOT_MAX", "MAX_INPUT_TOKENS"):
+        for suf in ("API_KEY", "BASE_URL", "MAX_TOKENS", "CONCURRENCY", "LOT_MAX", "MAX_INPUT_TOKENS", "REASONING_EFFORT"):
             updates[f"{custom.env_prefix(editing)}_{suf}"] = None
     if str(api_key or "").strip():
         updates[f"{pre_new}_API_KEY"] = str(api_key).strip()
@@ -415,7 +418,7 @@ def remove_custom_provider(name: str) -> dict:
     if users:
         raise ValueError(f"đang có chức năng dùng «{n}/…»: {', '.join(users)} — đổi model các chức năng đó trước")
     updates: dict = {custom.CFG_KEY: custom.dump([x for x in cur if x["name"] != n]) if len(cur) > 1 else None}
-    for suf in ("API_KEY", "BASE_URL", "MAX_TOKENS", "CONCURRENCY", "LOT_MAX", "MAX_INPUT_TOKENS"):
+    for suf in ("API_KEY", "BASE_URL", "MAX_TOKENS", "CONCURRENCY", "LOT_MAX", "MAX_INPUT_TOKENS", "REASONING_EFFORT"):
         updates[f"{custom.env_prefix(n)}_{suf}"] = None
     save_config(updates)
     return {"changed": sorted(updates), **snapshot()}
@@ -492,6 +495,12 @@ def apply(models: dict | None = None, *, plan_mode: str | None = None, providers
                 errors.append(f"{p.label}: {what} phải là số từ {lo} đến {hi} (để trống = không giới hạn riêng)")
             else:
                 updates[key] = raw
+        if "reasoning_effort" in pc:
+            raw = str(pc.get("reasoning_effort") or "").strip().lower()
+            if raw and raw not in REASONING_LEVELS:
+                errors.append(f"{p.label}: mức suy nghĩ phải là một trong {', '.join(REASONING_LEVELS)} (trống = mặc định)")
+            else:
+                updates[f"{p.env_prefix()}_REASONING_EFFORT"] = raw or None
         if "concurrency" in pc:
             raw = str(pc.get("concurrency") or "").strip()
             ck = f"{p.env_prefix()}_CONCURRENCY"
