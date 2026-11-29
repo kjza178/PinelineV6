@@ -94,3 +94,39 @@ def test_d5_restart_resumes_queue_and_unsticks(pub, tmp_path, monkeypatch):
     assert pub == [("J1", "chB", "unlisted", False)]
     m = json.loads((tmp_path / "work" / "J1" / "manifest.json").read_text(encoding="utf-8"))
     assert m.get("upload_status") != "uploading"
+
+
+def test_d9_skip_pressed_between_parts_takes_effect(tmp_path, monkeypatch):
+    """D9: bấm «Bỏ qua» giữa 2 phần (hoặc lúc sinh tiêu đề) — trước bị upload_to_youtube xoá cờ → vẫn đăng tiếp."""
+    monkeypatch.setattr(ap, "ROOT", tmp_path)
+    (tmp_path / "work" / "J1").mkdir(parents=True)
+    (tmp_path / "work" / "J1" / "manifest.json").write_text(json.dumps({"stages": {}}), encoding="utf-8")
+    monkeypatch.setattr(ap, "update_auto_state", lambda **k: {})
+    monkeypatch.setattr(ap, "touch_active_locks", lambda: None)
+    sent = []
+
+    def fake_upload(video_path=None, **kw):
+        sent.append(video_path)
+        ap._skip_current.set()            # người dùng bấm Bỏ qua lúc phần 1 vừa đăng xong
+        return {"ok": True, "yt_url": f"https://youtu.be/v{len(sent)}"}
+
+    def fake_check():
+        if ap._skip_current.is_set():
+            raise ap.UploadSkipped("bỏ qua")
+    monkeypatch.setattr(ap, "upload_to_youtube", fake_upload)
+    monkeypatch.setattr(ap, "_check_skip", fake_check)
+    ap._skip_current.clear()
+    parts = [{"part": 1, "path": "p1.mp4"}, {"part": 2, "path": "p2.mp4"}]
+    with pytest.raises(ap.UploadSkipped):
+        ap._upload_split("J1", parts, title="T", desc="D", tags=[], thumb_path=None, privacy="private",
+                         publish_at=None, account_id="chA", category_id="24")
+    assert sent == ["p1.mp4"]                 # phần 2 không đăng
+    ap._skip_current.clear()
+
+
+def test_d9_upload_does_not_clear_skip_flag():
+    ap._skip_current.set()
+    with pytest.raises(ap.UploadSkipped):
+        ap._check_skip()
+    assert ap._skip_current.is_set()
+    ap._skip_current.clear()

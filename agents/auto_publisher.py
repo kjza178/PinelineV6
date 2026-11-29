@@ -83,6 +83,12 @@ _stop_event = threading.Event()
 _skip_current = threading.Event()
 
 
+def _check_skip() -> None:
+    """D9: điểm kiểm «Bỏ qua video đang đăng» giữa các bước (sinh tiêu đề, ảnh bìa, cắt phần, giữa các phần)."""
+    if _skip_current.is_set() or _stop_event.is_set():
+        raise UploadSkipped("người dùng bỏ qua video đang đăng")
+
+
 class UploadSkipped(Exception):
     """Người dùng bấm «Bỏ qua video đang đăng»."""
 _active_lock_paths: set[Path] = set()
@@ -702,7 +708,9 @@ def upload_to_youtube(
 
     # Upload video bằng Resumable chunks 256MB
     print(f"[auto-upload] Bắt đầu upload {v_path.name} ({v_path.stat().st_size // (1024*1024)} MB) lên YouTube...", flush=True)
-    _skip_current.clear()
+    # D9 (2026-11-29): KHÔNG clear cờ «Bỏ qua» ở đây — bấm lúc sinh tiêu đề / cắt phần / giữa 2 phần sẽ bị xoá mất.
+    # Cờ được xoá khi bắt đầu job mới (_publish_job_internal) và sau khi đã bỏ qua.
+    _check_skip()
     chunk = 64 * 1024 * 1024        # 2026-11-27: 256 MB → 64 MB để «Bỏ qua» có tác dụng nhanh (kiểm giữa các đoạn)
     media = MediaFileUpload(str(v_path), chunksize=chunk, resumable=True)
     req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
@@ -1169,6 +1177,7 @@ def _upload_split(job_id: str, parts: list[dict], *, title: str, desc: str, tags
         if url:
             print(f"[auto-publish] {job_id}: phần {k}/{n} đã đăng trước đó: {url}", flush=True)
         else:
+            _check_skip()              # D9: bấm «Bỏ qua» giữa 2 phần
             update_auto_state(current_stage=f"uploading {k}/{n}", progress_percent=60)
             touch_active_locks()
             r = upload_to_youtube(
@@ -1310,6 +1319,7 @@ def _publish_job_internal(
         last_error=None,
     )
     _sync_queue_state_badge()
+    _skip_current.clear()          # D9: cờ «Bỏ qua» chỉ áp dụng cho job đang đăng — job mới bắt đầu sạch
 
     try:
         # 2. Kiểm tra nhận dạng Series / Group để dùng chung Master Thumbnail & Tags SEO
@@ -1474,6 +1484,7 @@ def _publish_job_internal(
 
             update_auto_state(current_stage="uploading", progress_percent=60)
 
+        _check_skip()                  # D9: bấm «Bỏ qua» lúc sinh tiêu đề / ảnh bìa
         # 4. Tính toán PublishAt nếu có hẹn giờ
         publish_at_iso = None
         if schedule_hours and schedule_hours > 0:
@@ -1484,6 +1495,7 @@ def _publish_job_internal(
         # 5. Upload lên YouTube qua API. 2026-11-29: video > giới hạn 12 h → cắt nhiều phần, đăng lần lượt
         touch_active_locks()
         parts = _upload_parts_for(job_id, out_path)
+        _check_skip()                  # D9: bấm «Bỏ qua» lúc đang cắt phần
         if len(parts) > 1:
             up_res = _upload_split(job_id, parts, title=final_title, desc=final_desc, tags=final_tags,
                                    thumb_path=thumb_path, privacy=privacy, publish_at=publish_at_iso,
