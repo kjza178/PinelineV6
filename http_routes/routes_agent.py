@@ -255,9 +255,8 @@ def _agent_asr_set_engine(job_id: str, engine: str):
 
 
 def _job_in_pipeline(job_id: str) -> bool:
-    with S._STAGE_BUSY_LOCK:
-        if any(j == job_id for j, _ in S._STAGE_BUSY):
-            return True
+    if S._job_any_busy(job_id):
+        return True
     return S.job_queue.queue_state().get("current") == job_id
 
 
@@ -316,8 +315,7 @@ def _agent_resume(job_id: str) -> dict:
         return {"ok": False, "error": "job không tồn tại"}
     # 2026-11-21: job GIỮ GHẾ hàng chờ (đang HOLD/park — current nhưng không bước nào chạy) vẫn «Chạy tiếp» được:
     # gỡ HOLD → vòng giữ ghế thấy sẵn sàng → chạy tiếp. Trước: current = «đang chạy rồi» → không gỡ được HOLD.
-    with S._STAGE_BUSY_LOCK:
-        busy = any(j == job_id for j, _ in S._STAGE_BUSY)
+    busy = bool(S._job_any_busy(job_id))
     if busy:
         return {"ok": False, "error": "job đang chạy rồi — không cần chạy tiếp"}
     holding_seat = S.job_queue.queue_state().get("current") == job_id

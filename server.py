@@ -307,9 +307,20 @@ def _split_parent_id(job_id: str) -> str | None:
     return m.group(1) if m else None
 
 
+# A4 (2026-11-29): Dừng KHÔNG xoá claim ngay nữa. Trước: Dừng xoá claim → bấm «Chạy» ngay nhận được claim mới +
+# _clear_stop xoá cờ Dừng trong khi luồng cũ còn đang thoát → luồng cũ chạy tiếp bước sau, và `finally` của nó nhả
+# claim của lượt MỚI. Nay: job được đánh «đang dừng»; claim cũ coi như không bận (UI / heal không kẹt), nhưng claim
+# mới ĐỢI luồng cũ nhả (tối đa _CLAIM_WAIT_SEC); luồng cũ treo quá _STOP_GRACE_SEC → bỏ claim cũ (ghi log).
+_STOPPING: dict[str, float] = {}
+_STOP_GRACE_SEC = float(os.environ.get("STOP_GRACE_SEC", "30") or 30)
+_CLAIM_WAIT_SEC = float(os.environ.get("STOP_CLAIM_WAIT_SEC", "10") or 10)
+
+
 def _job_any_busy(job_id: str) -> str | None:
-    """Trả tên stage đang claim, hoặc None."""
+    """Trả tên stage đang claim, hoặc None. Job đang dừng (A4) → None: claim còn lại chỉ là luồng cũ đang thoát."""
     with _STAGE_BUSY_LOCK:
+        if job_id in _STOPPING:
+            return None
         for j, s in _STAGE_BUSY:
             if j == job_id:
                 return s
@@ -333,13 +344,33 @@ def _job_lineage_busy(job_id: str) -> str | None:
     return None
 
 
-def _claim_stage(job_id: str, stage: str) -> bool:
-    """Giữ chỗ trước khi submit thread — chống bấm 2-3 lần tạo nhiều task."""
-    with _STAGE_BUSY_LOCK:
-        if any(j == job_id for j, _ in _STAGE_BUSY):
+def _claim_stage(job_id: str, stage: str, wait: float | None = None) -> bool:
+    """Giữ chỗ trước khi submit thread — chống bấm 2-3 lần tạo nhiều task.
+    A4: job vừa Dừng mà luồng cũ chưa thoát → đợi tối đa `wait` (mặc định _CLAIM_WAIT_SEC) cho nó nhả claim."""
+    wait = _CLAIM_WAIT_SEC if wait is None else wait
+    deadline = time.time() + max(0.0, wait)
+    while True:
+        with _STAGE_BUSY_LOCK:
+            mine = [k for k in _STAGE_BUSY if k[0] == job_id]
+            t_stop = _STOPPING.get(job_id)
+            if not mine:
+                _STOPPING.pop(job_id, None)
+                _STAGE_BUSY.add((job_id, stage))
+                return True
+            if t_stop is None:
+                return False
+            if time.time() - t_stop >= _STOP_GRACE_SEC:
+                print(f"[stop] {job_id}: luồng cũ chưa nhả {sorted(s for _, s in mine)} sau "
+                      f"{time.time() - t_stop:.0f}s Dừng — bỏ claim cũ", flush=True)
+                for k in mine:
+                    _STAGE_BUSY.discard(k)
+                _STOPPING.pop(job_id, None)
+                _STAGE_BUSY.add((job_id, stage))
+                return True
+        if time.time() >= deadline:
+            print(f"[stop] {job_id}: đang dừng, luồng cũ chưa thoát — chưa nhận lệnh mới", flush=True)
             return False
-        _STAGE_BUSY.add((job_id, stage))
-        return True
+        time.sleep(0.2)
 
 
 def _release_stage(job_id: str, stage: str) -> None:
@@ -666,6 +697,24 @@ def _engine_script_path(script: str) -> Path:
     return _PROJ / script
 
 
+def _kill_engine_tree(proc, jid: str) -> None:
+    """C5 (2026-11-29): kill CẢ CÂY engine con (Demucs/ffmpeg cháu) — chỉ terminate() thì cháu sống, giữ VRAM."""
+    try:
+        from workers.render_worker import kill_tree
+        kill_tree(proc)
+    except Exception as e:  # noqa: BLE001
+        print(f"[proc] kill_tree {jid} pid={getattr(proc, 'pid', '?')} lỗi: {e} — terminate()", flush=True)
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except Exception as e2:  # noqa: BLE001
+            print(f"[proc] terminate {jid} lỗi: {e2} — kill()", flush=True)
+            try:
+                proc.kill()
+            except Exception as e3:  # noqa: BLE001
+                print(f"[proc] kill {jid} lỗi: {e3}", flush=True)
+
+
 def _run_engine(script: str, work_dir: Path, *args: str) -> None:
     """Chạy engine NẶNG (ASR/TTS) ở TIẾN TRÌNH RIÊNG.
 
@@ -685,17 +734,7 @@ def _run_engine(script: str, work_dir: Path, *args: str) -> None:
     old = _PROCS.get(jid)
     if old is not None and old.poll() is None:
         print(f"[proc] kill _PROCS cũ trước khi spawn {script_name} {jid} pid={old.pid}")
-        try:
-            old.terminate()
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            old.wait(timeout=3)
-        except Exception:  # noqa: BLE001
-            try:
-                old.kill()
-            except Exception:  # noqa: BLE001
-                pass
+        _kill_engine_tree(old, jid)
     # Kill orphan / duplicate hệ thống (parent server cũ, double-submit…)
     n = _kill_job_engine_procs(jid, script_name)
     if n:
@@ -731,10 +770,7 @@ def _run_engine(script: str, work_dir: Path, *args: str) -> None:
     try:
         for line in proc.stdout:
             if jid in _STOP_JOBS:
-                try:
-                    proc.terminate()
-                except Exception:  # noqa: BLE001
-                    pass
+                _kill_engine_tree(proc, jid)
                 break
             if _noisy_log(line):     # bỏ dòng rác của F5 (ref_text dài, tqdm...)
                 continue
@@ -973,10 +1009,34 @@ def _kill_job_children(job_id: str) -> None:
             continue
 
 
+def _split_part_ids(job_id: str) -> list[str]:
+    """Id các part `<job>_pNN` của job cha auto-split (split_info + thư mục trên đĩa)."""
+    wd = WORK_ROOT / job_id
+    ids: list[str] = []
+    try:
+        si = (Manifest(wd).data.get("split_info") or {}) if (wd / "manifest.json").exists() else {}
+        ids = [str(x) for x in (si.get("sub_job_ids") or [])]
+    except Exception as e:  # noqa: BLE001
+        print(f"[split] đọc split_info {job_id} lỗi: {e}", flush=True)
+    try:
+        ids += [p.name for p in WORK_ROOT.glob(f"{job_id}_p[0-9][0-9]") if p.is_dir()]
+    except OSError as e:
+        print(f"[split] quét part {job_id} lỗi: {e}", flush=True)
+    return sorted(set(i for i in ids if i != job_id))
+
+
 def _stop_job(job_id: str) -> None:
-    """Dừng mọi việc đang chạy của 1 job + đưa stage 'running' về 'pending'."""
+    """Dừng mọi việc đang chạy của 1 job + đưa stage 'running' về 'pending'.
+    A5 (2026-11-29): job cha auto-split → dừng luôn các part (part chạy dưới claim của cha, cờ Dừng trước chỉ gắn id
+    cha → part đang chạy chạy tiếp / bị đánh failed thay vì về Chờ)."""
     import engines.download as _dlmod
     wd = WORK_ROOT / job_id
+    if not _split_parent_id(job_id):
+        for pid in _split_part_ids(job_id):
+            try:
+                _stop_job(pid)
+            except Exception as e:  # noqa: BLE001
+                print(f"[stop] {job_id}: dừng part {pid} lỗi: {e}", flush=True)
     _STOP_JOBS.add(job_id)
     # Cờ file: render._ffmpeg_progress đọc được dù không cùng _PROCS
     try:
@@ -984,8 +1044,9 @@ def _stop_job(job_id: str) -> None:
     except Exception:  # noqa: BLE001
         pass
     with _STAGE_BUSY_LOCK:
-        for key in [k for k in _STAGE_BUSY if k[0] == job_id]:
-            _STAGE_BUSY.discard(key)
+        # A4: không xoá claim — luồng cũ tự nhả khi thoát; lượt mới đợi (xem _claim_stage)
+        if any(k[0] == job_id for k in _STAGE_BUSY):
+            _STOPPING[job_id] = time.time()
     try:
         _dlmod._request_stop(wd)
         _dlmod._kill_job_aria2c(wd)
@@ -1072,6 +1133,11 @@ def _clear_stop(job_id: str) -> None:
     ghi một path — unlink cả hai tránh ghost `.stop` làm translate dừng sớm.
     """
     _STOP_JOBS.discard(job_id)
+    # A5/A10 (2026-11-29): chạy lại job cha auto-split → xoá cả cờ Dừng của part (trước: part từng Dừng giữ `.stop`
+    # mãi → bị bỏ qua, ghép Full lỗi)
+    if not _split_parent_id(job_id):
+        for pid in _split_part_ids(job_id):
+            _clear_stop(pid)
     for base in {WORK_ROOT, Path(os.getenv("WORK_DIR") or "work")}:
         try:
             (base / job_id / ".stop").unlink(missing_ok=True)
@@ -1600,22 +1666,40 @@ def _process_gpu(job_id: str, target: str):
         print(f"[gpu] job {job_id} dừng: {e}")
 
 
-def run_pipeline(job_id: str, url: str, target: str, cookies_from_browser: str | None):
+def run_pipeline(job_id: str, url: str, target: str, cookies_from_browser: str | None,
+                 claim: str | None = None) -> bool:
     """TẢI (hàng đợi _dl, song song). Tải xong -> đẩy ASR+Dịch sang hàng đợi _gpu
-    (tuần tự) -> link 2 tải được TRONG KHI link 1 chạy Whisper."""
+    (tuần tự) -> link 2 tải được TRONG KHI link 1 chạy Whisper.
+    claim (A3 2026-11-29): claim (job, claim) do người gọi giữ được CHUYỂN sang lượt GPU và chỉ nhả khi ASR+dịch xong.
+    Trước: claim nhả ngay sau tải → quét heal thấy «running mà không claim» → đưa bước dịch đang chạy về Chờ → dịch chồng.
+    Trả True khi đã giao lượt GPU (người gọi KHÔNG nhả claim)."""
     work_dir = WORK_ROOT / job_id
     try:
         if job_id in _STOP_JOBS:
             print(f"[download] {job_id}: đã DỪNG — không tải")
-            return
+            return False
         download_video(url, work_dir, cookies_from_browser=cookies_from_browser)
     except Exception as e:  # noqa: BLE001
         print(f"[download] job {job_id} dừng: {e}")
-        return
+        return False
     if job_id in _STOP_JOBS:
         print(f"[download] {job_id}: đã DỪNG sau tải — không xếp ASR")
-        return
-    _gpu.submit(_process_gpu, job_id, target)
+        return False
+    if not claim:
+        _gpu.submit(_process_gpu, job_id, target)
+        return True
+
+    def _gpu_then_release():
+        try:
+            _process_gpu(job_id, target)
+        finally:
+            _release_stage(job_id, claim)
+    try:
+        _gpu.submit(_gpu_then_release)
+    except Exception as e:  # noqa: BLE001
+        print(f"[download] {job_id}: không xếp được lượt GPU: {e}", flush=True)
+        return False
+    return True
 
 
 def _check_and_run_auto_split_parts(
@@ -3939,6 +4023,7 @@ def start_job(job_id: str):
         pass
 
     def _wrapped_start():
+        handed = False
         try:
             if job_id in _STOP_JOBS:
                 print(f"[start] {job_id}: đã DỪNG — bỏ qua")
@@ -3953,9 +4038,11 @@ def start_job(job_id: str):
                 url = req.get("url")
                 if not url:
                     raise RuntimeError("job local chưa có source — import file trước")
-                run_pipeline(job_id, url, target, req.get("cookies_from_browser"))
+                # A3: claim __all__ đi theo lượt GPU, nhả khi ASR+dịch xong (không nhả ngay sau tải)
+                handed = run_pipeline(job_id, url, target, req.get("cookies_from_browser"), claim="__all__")
         finally:
-            _release_stage(job_id, "__all__")
+            if not handed:
+                _release_stage(job_id, "__all__")
 
     if _find_video(work_dir):
         if asr_ok and script_ok:

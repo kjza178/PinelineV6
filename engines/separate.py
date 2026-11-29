@@ -329,9 +329,12 @@ def _run_demucs_on_file(
         sys.executable, "-m", "demucs", "--two-stems=vocals",
         "--device", device, "-o", str(tmp_out), str(src_audio),
     ]
+    # C7 (2026-11-29): % tách giọng đọc từ thanh tqdm của Demucs — server đặt TQDM_DISABLE=1 cho engine con (bớt log
+    # F5) và nó truyền xuống đây → không có dòng tiến độ → % đứng yên. Bỏ cờ đó cho riêng Demucs.
+    denv = {k: v for k, v in os.environ.items() if k != "TQDM_DISABLE"}
     proc = subprocess.Popen(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace", bufsize=1,
+        text=True, encoding="utf-8", errors="replace", bufsize=1, env=denv,
     )
 
     last = 0.0
