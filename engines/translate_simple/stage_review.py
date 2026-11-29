@@ -289,8 +289,37 @@ def _is_dead(m: str | None) -> bool:
     return bool(m) and _DEAD.get(str(m), 0.0) > _t.time()
 
 
+_MODEL_WIDE_400_RE = None
+
+
+def lot_specific(e: BaseException) -> bool:
+    """B2 (2026-11-29): lỗi do NỘI DUNG lô (400 kiểm duyệt / nội dung bị chặn, 413 quá lớn, 422, vượt ngữ cảnh) → chỉ lô
+    này đi dự phòng; model chính KHÔNG bị coi «chết». Trước: 1 lô bị từ chối → mọi lô 10 phút sau bỏ model chính.
+    400 vì model sai tên / không tồn tại vẫn là lỗi cả model."""
+    import re
+    import engines.cloud_retry as cloud_retry
+    global _MODEL_WIDE_400_RE
+    if _MODEL_WIDE_400_RE is None:
+        _MODEL_WIDE_400_RE = re.compile(
+            r"model[^|]{0,60}(not exist|does not exist|not found|invalid|unknown|not supported)|"
+            r"(invalid|unknown)[^|]{0,20}model|api[ _-]?key|unauthori[sz]ed|insufficient|balance|billing", re.I)
+    text = " | ".join(str(x) for x in cloud_retry._chain(e))
+    st = cloud_retry.error_status(e)
+    if st in (413, 422):
+        return True
+    if st == 400:
+        return not _MODEL_WIDE_400_RE.search(text)
+    return bool(re.search(r"content[ _-]?(filter|policy|management|risk)|moderation|data_inspection|"
+                          r"inappropriate|sensitive|context[ _-]?length|maximum context|too (large|long)|"
+                          r"payload too large|request entity", text, re.I))
+
+
 def _mark_dead(m: str | None, e: Exception) -> None:
     import time as _t
+    if m and lot_specific(e):
+        print(f"[simple] model {m} từ chối riêng lô này ({type(e).__name__}: {str(e)[:120]}) — không tạm bỏ model",
+              flush=True)
+        return
     if m:
         _DEAD[str(m)] = _t.time() + DEAD_SEC
         print(f"[simple] tạm bỏ model {m} {int(DEAD_SEC // 60)} phút: {type(e).__name__}: {str(e)[:120]}", flush=True)
