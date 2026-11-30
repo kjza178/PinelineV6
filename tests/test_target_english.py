@@ -83,3 +83,22 @@ def test_index_exposes_lang():
     from state.index import summarize
     assert summarize("j", {"stages": {}, "request": {"target": "English"}})["lang"] == "en"
     assert summarize("j", {"stages": {}, "request": {}})["lang"] == "vi"
+
+
+def test_plan_schema_english_no_sino_vietnamese():
+    import engines.translate as T
+    en, vi = T._plan_json_schema("English"), T._plan_json_schema("Tiếng Việt")
+    assert "ENGLISH term" in en and "NOT Sino-Vietnamese" in en and '"pronouns": []' in en
+    assert "Hán Việt" in vi and "tôi/mày/tao/ta" in vi
+
+
+def test_english_prompt_plan_drops_vietnamese_pronouns():
+    from engines.translate_simple import pipeline
+    plan = {"characters": [{"zh": "林凡", "vi": "Lin Fan"}], "pronouns": [{"who": "Lin Fan", "to": "*", "self": "ta"}],
+            "pronoun_notes": "ta/ngươi", "style_lock": {"mode": "xianxia", "default_register": "ancient-ta-nguoi"},
+            "scenes": [{"scene_id": 1, "pronouns_in_scene": "ta–ngươi"}]}
+    p = pipeline._plan_for_lang(plan, "en")
+    assert p["pronouns"] == [] and "pronoun_notes" not in p and "default_register" not in p["style_lock"]
+    assert "pronouns_in_scene" not in p["scenes"][0] and plan["pronouns"]                  # bản gốc giữ nguyên
+    assert pipeline._plan_for_lang(plan, "vi") is plan
+    assert "XƯNG HÔ" not in PlanView(p).block_for([{"i": 1, "zh": "林凡"}], [])

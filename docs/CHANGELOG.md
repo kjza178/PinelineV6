@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-11-30
+- **Tiếng Anh — bước lập hồ sơ phim từ ASR:** mẫu JSON riêng cho đích tiếng Anh (tên nhân vật / thuật ngữ bằng tiếng
+  Anh, KHÔNG Hán Việt; không bảng xưng hô) — trước job EN vẫn ra thuật ngữ «Hán Việt» + bảng «ta/ngươi». Hồ sơ đưa vào
+  prompt dịch EN bỏ mọi phần xưng hô kiểu Việt (`pipeline._plan_for_lang`), bỏ phân tích xưng hô + luật cặp xưng hô.
+  Đo thật Keyora (DS): Lin Fan / Su Qing / Elder Wang; Heaven's Ruins, cultivation base, sect competition.
 - **Cài / kiểm OmniVoice cho lồng tiếng Anh:** `scripts\install_omnivoice.bat` (`scripts/install/install_omnivoice.py`):
   dùng lại môi trường OmniVoice đang chạy (không cài đè) hoặc tạo `..\omnivoice_env` (torch cu128 + omnivoice), tải sẵn
   model Việt + `k2-fsa/OmniVoice`, đọc thử 1 câu tiếng Anh qua đúng worker Pineline, ghi cấu hình. `check_env`: mục

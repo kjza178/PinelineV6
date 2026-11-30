@@ -292,6 +292,24 @@ def _brain_line(wd: Path, text: str) -> None:
         print(f"[simple] brain notify skip: {e}", flush=True)
 
 
+def _plan_for_lang(plan: dict | None, lang: str) -> dict | None:
+    """Bản plan dùng cho prompt theo ngôn ngữ đích: tiếng Anh bỏ xưng hô kiểu Việt."""
+    if lang != "en" or not isinstance(plan, dict):
+        return plan
+    import copy
+    p = copy.deepcopy(plan)
+    p["pronouns"] = []
+    p.pop("pronoun_notes", None)
+    sl = p.get("style_lock")
+    if isinstance(sl, dict):
+        sl.pop("default_register", None)
+        sl.pop("pronoun_policy", None)
+    for sc in p.get("scenes") or []:
+        if isinstance(sc, dict):
+            sc.pop("pronouns_in_scene", None)
+    return p
+
+
 def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = False, rereview: bool = False,
         progress=None, stop_check=None) -> dict:
     wd = Path(work_dir)
@@ -358,9 +376,11 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
             # R1.2: không soát khi chưa có bảng nhân vật — câu soát lúc này mang rv=1 và sẽ KHÔNG được soát lại
             # bằng plan đúng ở lần sau. Giữ nháp NMT, park; lần chạy kế lập lại plan.
             raise _PlanMissing(plan_bad)
-        pv = PlanView(plan)
+        # 2026-11-30: đích tiếng Anh → hồ sơ đưa vào prompt KHÔNG mang phần xưng hô kiểu Việt (bảng cặp, ghi chú,
+        # xưng hô theo cảnh, register) — kể cả khi bảng bộ / plan cũ còn các khoá đó. glossary.json giữ nguyên.
+        pv = PlanView(_plan_for_lang(plan, store.lang))
         extra: dict = {}           # thống kê cờ «next» — rỗng khi mọi cờ tắt (manifest y hệt trước)
-        if cfg.pair_rules():
+        if cfg.pair_rules() and store.lang != "en":
             from . import pair_rules
             added = pair_rules.fill(pv)
             extra["pair_rules"] = {"n_added": len(added)}

@@ -574,6 +574,35 @@ def plan_mode_effective() -> str:
 
 
 def _plan_json_schema(target: str) -> str:
+    # 2026-11-30: đích TIẾNG ANH — tên / thuật ngữ bằng tiếng Anh (KHÔNG Hán Việt), không bảng xưng hô kiểu Việt.
+    # Giữ khoá "vi" (= tên/thuật ngữ ĐÍCH) để PlanView / khoá thuật ngữ dùng chung.
+    try:
+        from core import lang as _lang
+        is_en = _lang.is_en(target)
+    except Exception:  # noqa: BLE001
+        is_en = False
+    if is_en:
+        return """Trả JSON đúng cấu trúc (mọi giá trị đích bằng TIẾNG ANH):
+{
+  "content_type": "doi_thoai | dan_chuyen | tai_lieu | khac",
+  "genre": "specific genre (English)",
+  "tone": "tone / register for the English dub",
+  "style_lock": {"mode": "mixed|modern|xianxia|ancient", "note": ""},
+  "characters": [
+    {"zh": "tên gốc chuẩn", "vi": "ENGLISH name (pinyin like Lin Fan, or an established English title like Elder Wang)", "gender": "male|female|?", "role": "role", "aliases": ["biến thể ASR"], "personality": "personality"}
+  ],
+  "relationship_matrix": {},
+  "terms": [
+    {"zh": "từ gốc", "vi": "ENGLISH term (natural English, e.g. Heaven's Ruins, Qi Refining stage) — NOT Sino-Vietnamese", "type": "lock|technique|rank|sect|place|other"}
+  ],
+  "pronouns": [],
+  "scenes": [
+    {"scene_id": 1, "range": [0, 50], "location": "", "characters": [], "situation": "", "tone": ""}
+  ],
+  "asr_patch_rules": [
+    {"pattern_zh": "", "correct_meaning_vi": "correct meaning in English", "note": ""}
+  ]
+}"""
     return f"""Trả JSON đúng cấu trúc:
 {{
   "content_type": "doi_thoai | dan_chuyen | tai_lieu | khac",
@@ -754,7 +783,7 @@ def _build_plan_from_file(
         "Mỗi cue có tag [i=N] — N là chỉ số segment thật.\n"
         "ĐỌC HẾT file — không đoán từ mẫu ngắn.\n"
         "1) Thể loại + văn phong; style_lock.mode ưu tiên mixed nếu phim có cả đô thị và tu tiên/cổ.\n"
-        "2) Nhân vật: gom đồng âm ASR về 1 tên VI; aliases = biến thể nghe nhầm.\n"
+        f"2) Nhân vật: gom đồng âm ASR về 1 tên {target}; aliases = biến thể nghe nhầm.\n"
         "3) Terms: chỉ type=lock cho danh hiệu/máu/số cứng; còn lại type thường.\n"
         "4) Pronouns + scenes: range=[start_i,end_i] theo số trong tag [i=…] "
         "(KHÔNG dùng số thứ tự block SRT 1..N).\n"
@@ -836,7 +865,9 @@ def _build_plan_sample(
     sys_prompt = (
         "Bạn là Chuyên gia Cao Cấp phân tích kịch bản và ngôn ngữ phim Trung Quốc "
         f"chuẩn bị phương án dịch sang {target}.\n"
-        "Lập HỒ SƠ BẤT BIẾN: thể loại, nhân vật (gom ASR đồng âm), xưng hô, thuật ngữ, "
+        "Lập HỒ SƠ BẤT BIẾN: thể loại, nhân vật (gom ASR đồng âm), "
+        + ("" if str(target).strip().lower() in ("english", "en", "tiếng anh") else "xưng hô, ")
+        + "thuật ngữ, "
         "phân cảnh, asr_patch_rules. OCR seed có thể SAI.\n"
         "CHỈ trả JSON hợp lệ."
     )
