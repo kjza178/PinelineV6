@@ -80,11 +80,61 @@ def engine_dir() -> Path:
         return Path(DEFAULT_ENGINE_DIR)
 
 
+NATIVE_EXE = "hongguo-engine.exe"
+# Log riêng của engine do Pineline chạy — cũng là dấu nhận «engine của Pineline» khi dọn tiến trình (không đụng engine
+# của chính app Hongguo 2, app dùng engine-native.log).
+NATIVE_LOG_NAME = "engine-native-pineline.log"
+
+
+def _native_exe(d: Path) -> Path:
+    return Path(d) / NATIVE_EXE
+
+
+def is_native(edir: Path | None = None) -> bool:
+    return _native_exe(Path(edir or engine_dir())).is_file()
+
+
 def helper_available(edir: Path | None = None) -> bool:
+    """2026-12-01: Hongguo 2 bản mới chạy engine NATIVE (engine\\hongguo-engine.exe) thay cho
+    runtime\\bin\\java.exe + lib\\helper.jar. Có một trong hai là dùng được."""
     d = Path(edir or engine_dir())
+    if _native_exe(d).is_file():
+        return True
     java = d / "runtime" / "bin" / "java.exe"
     jar = d / "lib" / "helper.jar"
     return java.is_file() and jar.is_file()
+
+
+def native_paths() -> tuple[Path, Path, Path]:
+    """(--data, --save-folder, --log) cho engine native. --data = thư mục dữ liệu CỦA APP (%APPDATA%\\HongguoDownloader —
+    dùng chung license / cài đặt với app, như app tự chạy engine). --save-folder = HG2_SAVE_FOLDER > LIBRARY_DIR (nếu có)
+    > %USERPROFILE%\\Videos\\Hongguo (mặc định của app)."""
+    data = Path(os.environ.get("HG_DATA_DIR") or (Path(os.environ.get("APPDATA", "")) / "HongguoDownloader"))
+    save = ""
+    try:
+        from core import machine
+        save = machine.setting("HG2_SAVE_FOLDER", "")
+        if not save:
+            lib = machine.library_dir()
+            save = str(lib) if lib and Path(lib).is_dir() else ""
+    except Exception as e:  # noqa: BLE001
+        print(f"[hongguo] đọc thư mục lưu phim lỗi: {e}", flush=True)
+    if not save:
+        save = str(Path(os.environ.get("USERPROFILE", "")) / "Videos" / "Hongguo")
+    return data, Path(save), data / "logs" / NATIVE_LOG_NAME
+
+
+def _native_cmd(d: Path) -> list[str]:
+    data, save, log = native_paths()
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"[hongguo] tạo thư mục log {log.parent} lỗi: {e}", flush=True)
+    return [str(_native_exe(d)), "--data", str(data), "--save-folder", str(save), "--log", str(log)]
+
+
+def _engine_cmd(d: Path) -> list[str]:
+    return _native_cmd(d) if _native_exe(d).is_file() else _java_cmd(d)
 
 
 def _java_cmd(d: Path) -> list[str]:
@@ -180,6 +230,10 @@ def _is_helper_cmdline(cmdline: list[str] | str | None) -> bool:
         return False
     s = " ".join(cmdline) if isinstance(cmdline, (list, tuple)) else str(cmdline)
     low = s.lower()
+    # java cũ: MainKt trong cây HongguoWinUI. Native (2026-12-01): hongguo-engine CHỈ khi có log riêng của Pineline —
+    # engine của chính app Hongguo 2 (engine-native.log) không bao giờ bị coi là helper của Pineline.
+    if "hongguo-engine" in low:
+        return NATIVE_LOG_NAME in low
     return "mainkt" in low and "hongguowinui" in low.replace("/", "\\")
 
 
@@ -300,8 +354,11 @@ def _ensure_unlocked(edir: Path | None = None) -> subprocess.Popen:
             return _proc
         _kill_unlocked()
         _notes.pop("engine.ready", None)
+        cmd = _engine_cmd(d)
+        print(f"[hongguo] chạy engine {'native' if _native_exe(d).is_file() else 'java'}: {' '.join(cmd[:7])}",
+              flush=True)
         proc = subprocess.Popen(
-            _java_cmd(d),
+            cmd,
             cwd=str(d),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

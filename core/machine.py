@@ -39,7 +39,9 @@ MACHINE_KEYS: dict[str, tuple[str, str]] = {
     "ALLOW_LAN_LLM": ("0", "1 = cho phép gọi LLM/Aurora ở địa chỉ LAN (192.168.x, 10.x, 172.16–31.x). Mặc định 0: bỏ qua, không làm dự phòng"),
     "MT_MODEL_DIR": (r"E:\models\mt", "Thư mục model MT zh→vi (HachimiMT ct2); MT_ZH_VI_LOCAL = trỏ thẳng 1 model"),
     "LIBRARY_DIR": (r"D:\Lib", "Thư viện phim tải về (Hongguo output / nguồn job)"),
-    "HG2_ENGINE_DIR": ("", "Thư mục engine của Hongguo 2 (có runtime\\bin\\java.exe và lib\\helper.jar). Trống = tự dò "
+    "HG2_SAVE_FOLDER": ("", "Thư mục engine Hongguo 2 (native) lưu phim khi Pineline chạy engine. Trống = LIBRARY_DIR nếu có, "
+                            "không thì %USERPROFILE%\\Videos\\Hongguo"),
+    "HG2_ENGINE_DIR": ("", "Thư mục engine của Hongguo 2 (có hongguo-engine.exe, hoặc runtime\\bin\\java.exe + lib\\helper.jar ở bản cũ). Trống = tự dò "
                            "(%LOCALAPPDATA%\\HongguoWinUI\\current\\engine …)"),
     "YT_UPLOADER_DIR": (r"Z:\yt_uploader", "Thư mục tool yt_uploader (accounts, client_secret.json, queue_state.json)"),
     "LIB_SAMPLE_DIR": ("", "Thư mục mẫu cắt thử bản quyền (lib_check); trống = mặc định cũ ghi trong lib_check.py"),
@@ -292,6 +294,8 @@ PATH_KEYS = ("LIBRARY_DIR", "HG2_ENGINE_DIR", "YT_UPLOADER_DIR", "LIB_SAMPLE_DIR
 # Thư mục) > env HG_ENGINE_DIR > tự dò các chỗ cài thường gặp.
 def hongguo_engine_ok(d: Path) -> bool:
     try:
+        if (d / "hongguo-engine.exe").is_file():          # Hongguo 2 bản mới: engine native
+            return True
         return (d / "runtime" / "bin" / "java.exe").is_file() and (d / "lib" / "helper.jar").is_file()
     except OSError:
         return False
@@ -299,8 +303,8 @@ def hongguo_engine_ok(d: Path) -> bool:
 
 def _hongguo_engine_from_processes() -> list[Path]:
     """2026-12-01: app Hongguo 2 đang mở → suy ra thư mục engine từ TIẾN TRÌNH (không phụ thuộc chỗ cài: MSIX/WindowsApps,
-    ổ khác…): java.exe …\engine\runtime\bin\java.exe chạy helper.jar, hoặc HongguoWinUI.exe (thư mục exe / cha của nó
-    có engine\). Không có psutil / không đọc được tiến trình → []."""
+    ổ khác…): java.exe …\\engine\\runtime\\bin\\java.exe chạy helper.jar, hoặc HongguoWinUI.exe (thư mục exe / cha của nó
+    có engine\\). Không có psutil / không đọc được tiến trình → []."""
     try:
         import psutil  # type: ignore
     except Exception:  # noqa: BLE001
@@ -313,7 +317,9 @@ def _hongguo_engine_from_processes() -> list[Path]:
             if not exe:
                 continue
             ep = Path(exe)
-            if name.startswith("java") and any("helper.jar" in str(a) or "com.hongguo" in str(a)
+            if name.startswith("hongguo-engine"):
+                out.append(ep.parent)                       # …\engine\hongguo-engine.exe → …\engine
+            elif name.startswith("java") and any("helper.jar" in str(a) or "com.hongguo" in str(a)
                                                for a in (pr.info.get("cmdline") or [])):
                 if len(ep.parents) > 2:
                     out.append(ep.parents[2])               # …\engine\runtime\bin\java.exe → …\engine

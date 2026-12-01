@@ -15,6 +15,12 @@
   `agents/hongguo_rpc.engine_dir`. Docs SETUP_MAY_MOI mục Hongguo cập nhật (bỏ Hongguo 1 :8000). **Cần restart server.**
   Thêm: app Hongguo 2 đang mở → dò thư mục engine theo tiến trình (java.exe của engine / HongguoWinUI.exe) — đúng cả
   khi cài ở chỗ lạ (WindowsApps, ổ khác).
+  **Engine native**: Hongguo 2 bản mới không còn `runtime\bin\java.exe` + `lib\helper.jar` mà là
+  `engine\hongguo-engine.exe` → trước «Chưa có Hongguo 2» dù đúng thư mục. Nay chạy
+  `hongguo-engine.exe --data %APPDATA%\HongguoDownloader --save-folder <HG2_SAVE_FOLDER | LIBRARY_DIR | Videos\Hongguo> --log
+  …\engine-native-pineline.log` (cùng kiểu app tự chạy); bản java cũ vẫn chạy. Dọn tiến trình chỉ nhận engine có log
+  `engine-native-pineline.log` — không bao giờ đụng engine của chính app. **Cần kiểm trên Windows** (giao thức giả định
+  như bản java: JSON-RPC stdio, engine.ready / app.hello).
 
 ## 2026-11-30
 - **Tiếng Anh — bước lập hồ sơ phim từ ASR:** mẫu JSON riêng cho đích tiếng Anh (tên nhân vật / thuật ngữ bằng tiếng

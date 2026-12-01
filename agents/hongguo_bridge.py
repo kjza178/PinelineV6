@@ -77,7 +77,7 @@ def _use_rpc() -> bool:
     rpc = _rpc_mod()
     if not rpc.helper_available():
         raise RuntimeError(f"Chưa có Hongguo 2 trên máy (không thấy engine tại {rpc.engine_dir()}) — cài Hongguo 2 rồi mở "
-                           "1 lần; đã cài ở chỗ khác thì điền thư mục engine (có runtime\\bin\\java.exe, lib\\helper.jar) "
+                           "1 lần; đã cài ở chỗ khác thì điền thư mục engine (có hongguo-engine.exe) "
                            "ở Cài đặt → Thư mục → «Engine Hongguo 2»")
     return True
 

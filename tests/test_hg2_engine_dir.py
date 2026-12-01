@@ -72,3 +72,47 @@ def test_detect_from_running_app_process(tmp_path, monkeypatch):
                 "cmdline": ["java.exe", "-cp", "lib\\\\*", "com.hongguo.helper.MainKt"]})]
     monkeypatch.setitem(sys.modules, "psutil", types.SimpleNamespace(process_iter=lambda attrs=None: procs))
     assert rpc.engine_dir() == e and rpc.helper_available()
+
+
+# ── 2026-12-01: Hongguo 2 bản mới — engine native hongguo-engine.exe ──
+def _native(d: Path) -> Path:
+    d.mkdir(parents=True)
+    (d / "hongguo-engine.exe").write_bytes(b"x")
+    return d
+
+
+def test_native_engine_detected_and_cmd(tmp_path, monkeypatch):
+    _env(monkeypatch, tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    lib = tmp_path / "Lib"
+    lib.mkdir()
+    monkeypatch.setattr(machine, "library_dir", lambda: lib)
+    e = _native(tmp_path / "Local" / "HongguoWinUI" / "current" / "engine")
+    assert rpc.engine_dir() == e and rpc.helper_available() and rpc.is_native()
+    cmd = rpc._engine_cmd(e)
+    assert cmd[0] == str(e / "hongguo-engine.exe")
+    assert cmd[cmd.index("--data") + 1] == str(tmp_path / "Roaming" / "HongguoDownloader")   # chung dữ liệu với app
+    assert cmd[cmd.index("--save-folder") + 1] == str(lib)
+    assert cmd[cmd.index("--log") + 1].endswith(rpc.NATIVE_LOG_NAME)
+
+
+def test_reap_never_matches_apps_own_engine():
+    app_engine = [r"C:\Users\A\AppData\Local\HongguoWinUI\current\engine\hongguo-engine.exe", "--data",
+                  r"%APPDATA%\HongguoDownloader", "--log", r"%APPDATA%\HongguoDownloader\logs\engine-native.log"]
+    ours = app_engine[:-1] + [r"C:\Users\A\AppData\Roaming\HongguoDownloader\logs\engine-native-pineline.log"]
+    assert not rpc._is_helper_cmdline(app_engine)
+    assert rpc._is_helper_cmdline(ours)
+
+
+def test_native_detected_from_running_app(tmp_path, monkeypatch):
+    import sys
+    import types
+    _env(monkeypatch, tmp_path)
+    e = _native(tmp_path / "Khac" / "engine")
+
+    class P:
+        def __init__(self, info):
+            self.info = info
+    procs = [P({"name": "hongguo-engine.exe", "exe": str(e / "hongguo-engine.exe"), "cmdline": []})]
+    monkeypatch.setitem(sys.modules, "psutil", types.SimpleNamespace(process_iter=lambda attrs=None: procs))
+    assert rpc.engine_dir() == e

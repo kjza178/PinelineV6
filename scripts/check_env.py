@@ -256,7 +256,10 @@ def check_hongguo(m, offline: bool) -> None:
     except Exception as e:  # noqa: BLE001
         row("Hongguo 2", OPT, f"lỗi dò engine: {e}", "Chỉ cần khi tải phim Hongguo")
         return
-    row("Hongguo 2", OK if ok else OPT, str(ed), "" if ok else "Chỉ cần khi tải phim Hongguo: cài / mở Hongguo 2")
+    kind = ""
+    if ok:   # 2026-12-01: in loại engine — Hongguo 2 đổi bản (java → native hongguo-engine.exe) thấy ngay ở đây
+        kind = " · engine native (hongguo-engine.exe)" if rpc.is_native(ed) else " · engine java (helper.jar, bản cũ)"
+    row("Hongguo 2", OK if ok else OPT, str(ed) + kind, "" if ok else "Chỉ cần khi tải phim Hongguo: cài / mở Hongguo 2")
 
 
 def _dir_row(item: str, p: Path | None, status_if_missing: str, fix: str, want_file: str = "") -> None:
