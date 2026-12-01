@@ -47,10 +47,9 @@ def test_one_video_many_channels_in_parallel(pub, monkeypatch):
     live = _slow_internal(monkeypatch, log)
     for acc in ("UC1", "UC2", "UC3"):
         ap._enqueue_job_record("J1", account_id=acc, force=True)
-    t0 = time.time()
     ap._drain_publish_queue_loop()
     assert sorted(log) == [("J1", "UC1"), ("J1", "UC2"), ("J1", "UC3")]
-    assert live["max"] == 3 and time.time() - t0 < 1.6          # song song (tuần tự sẽ ≥ 1,8 s)
+    assert live["max"] == 3        # 3 kênh upload CÙNG LÚC (đếm trực tiếp — không đo giờ: máy CI Windows chậm làm chập chờn)
     assert ap._read_publish_queue() == []
 
 
