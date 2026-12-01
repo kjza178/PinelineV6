@@ -13,6 +13,8 @@
   (khoá `HG2_ENGINE_DIR`) > env > tự dò (bản cài theo phiên bản, `%LOCALAPPDATA%\Programs`, `Program Files`). Ô cài đặt
   báo «tự dò thấy …» / «chưa thấy». Thông báo lỗi chỉ rõ chỗ điền. `core/machine.hongguo_engine_dir`,
   `agents/hongguo_rpc.engine_dir`. Docs SETUP_MAY_MOI mục Hongguo cập nhật (bỏ Hongguo 1 :8000). **Cần restart server.**
+  Thêm: app Hongguo 2 đang mở → dò thư mục engine theo tiến trình (java.exe của engine / HongguoWinUI.exe) — đúng cả
+  khi cài ở chỗ lạ (WindowsApps, ổ khác).
 
 ## 2026-11-30
 - **Tiếng Anh — bước lập hồ sơ phim từ ASR:** mẫu JSON riêng cho đích tiếng Anh (tên nhân vật / thuật ngữ bằng tiếng

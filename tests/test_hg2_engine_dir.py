@@ -55,3 +55,20 @@ def test_paths_snapshot_shows_found(tmp_path, monkeypatch):
     e = _engine(tmp_path / "Local" / "HongguoWinUI" / "current" / "engine")
     snap = machine.paths_snapshot()
     assert snap["HG2_ENGINE_DIR"]["found"] == str(e) and snap["HG2_ENGINE_DIR"]["value"] == ""
+
+
+def test_detect_from_running_app_process(tmp_path, monkeypatch):
+    """App Hongguo 2 đang mở ở chỗ cài lạ (vd WindowsApps) → dò theo tiến trình java.exe của engine."""
+    import sys
+    import types
+    _env(monkeypatch, tmp_path)
+    e = _engine(tmp_path / "WindowsApps" / "Hongguo_2.4_x64" / "engine")
+
+    class P:
+        def __init__(self, info):
+            self.info = info
+    procs = [P({"name": "chrome.exe", "exe": "C:/x/chrome.exe", "cmdline": []}),
+             P({"name": "java.exe", "exe": str(e / "runtime" / "bin" / "java.exe"),
+                "cmdline": ["java.exe", "-cp", "lib\\\\*", "com.hongguo.helper.MainKt"]})]
+    monkeypatch.setitem(sys.modules, "psutil", types.SimpleNamespace(process_iter=lambda attrs=None: procs))
+    assert rpc.engine_dir() == e and rpc.helper_available()

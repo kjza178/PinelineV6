@@ -297,6 +297,37 @@ def hongguo_engine_ok(d: Path) -> bool:
         return False
 
 
+def _hongguo_engine_from_processes() -> list[Path]:
+    """2026-12-01: app Hongguo 2 đang mở → suy ra thư mục engine từ TIẾN TRÌNH (không phụ thuộc chỗ cài: MSIX/WindowsApps,
+    ổ khác…): java.exe …\engine\runtime\bin\java.exe chạy helper.jar, hoặc HongguoWinUI.exe (thư mục exe / cha của nó
+    có engine\). Không có psutil / không đọc được tiến trình → []."""
+    try:
+        import psutil  # type: ignore
+    except Exception:  # noqa: BLE001
+        return []
+    out: list[Path] = []
+    for pr in psutil.process_iter(["name", "exe", "cmdline"]):
+        try:
+            name = (pr.info.get("name") or "").lower()
+            exe = pr.info.get("exe") or ""
+            if not exe:
+                continue
+            ep = Path(exe)
+            if name.startswith("java") and any("helper.jar" in str(a) or "com.hongguo" in str(a)
+                                               for a in (pr.info.get("cmdline") or [])):
+                if len(ep.parents) > 2:
+                    out.append(ep.parents[2])               # …\engine\runtime\bin\java.exe → …\engine
+            elif "hongguo" in name:
+                out += [ep.parent / "engine", ep.parent.parent / "engine", ep.parent / "current" / "engine"]
+        except Exception:  # noqa: BLE001 — tiến trình vừa thoát / không có quyền đọc
+            continue
+    seen: list[Path] = []
+    for d in out:
+        if d not in seen:
+            seen.append(d)
+    return seen
+
+
 def hongguo_engine_candidates() -> list[Path]:
     bases = [os.environ.get(k, "") for k in ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)")]
     if os.environ.get("LOCALAPPDATA"):
@@ -313,6 +344,7 @@ def hongguo_engine_candidates() -> list[Path]:
         except OSError:
             subs = []
         out += [p for p in subs if p not in out]
+    out += [p for p in _hongguo_engine_from_processes() if p not in out]
     return out
 
 
