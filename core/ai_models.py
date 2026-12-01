@@ -332,7 +332,16 @@ def snapshot() -> dict:
     except Exception as e:  # noqa: BLE001
         print(f"[ai_models] liệt kê model local lỗi: {e}", flush=True)
         llama, ollama = [], []
-    aurora_base = _get("AURORA_BASE_URL") or _get("CHATGPT_BASE_URL")
+    aurora_explicit = _get("AURORA_BASE_URL") or _get("CHATGPT_BASE_URL")
+    # 2026-12-01: chưa ghi rõ địa chỉ → dùng như phần chạy thật (core.machine: AURORA_BASE_URL > CHATGPT_BASE_URL >
+    # :3377 mặc định). Trước: không ghi rõ → «chưa cấu hình» → Aurora đang chạy vẫn bị ẩn khỏi Model dự phòng.
+    aurora_base = aurora_explicit
+    if not aurora_base:
+        try:
+            from core import machine
+            aurora_base = machine.aurora_base_url()
+        except Exception as e:  # noqa: BLE001
+            print(f"[ai_models] đọc địa chỉ Aurora mặc định lỗi: {e}", flush=True)
     aurora_up = _aurora_reachable(aurora_base)
     from core import local_ai
     local_cfg = local_ai.snapshot(probe=False)
@@ -354,7 +363,8 @@ def snapshot() -> dict:
         funcs.append(row)
     return {
         "providers": provs,
-        "aurora": {"base_url": aurora_base or local_cfg["aurora_url"]["value"], "configured": bool(aurora_base),
+        "aurora": {"base_url": aurora_base or local_cfg["aurora_url"]["value"],
+                   "configured": bool(aurora_explicit) or aurora_up, "explicit": bool(aurora_explicit),
                    "reachable": aurora_up},
         "local": {"llama": llama, "ollama": [f"local/{m}" for m in ollama], "settings": local_cfg},
         "functions": funcs,

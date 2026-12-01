@@ -240,3 +240,15 @@ def test_functions_not_used_by_v6_are_marked_legacy(conf):
     assert {i for i, f in rows.items() if f["legacy"]} == {"name", "pronoun", "pair_fill", "legacy_review",
                                                            "pronoun_analyze"}
     assert not rows["review"]["legacy"] and not rows["plan"]["legacy"] and not rows["agent"]["legacy"]
+
+
+def test_aurora_default_address_counts_when_running(conf, monkeypatch):
+    """2026-12-01: không ghi rõ AURORA_BASE_URL / CHATGPT_BASE_URL nhưng Aurora chạy ở :3377 mặc định → «có Aurora»
+    (hiện trong Model dự phòng). Trước: «chưa cấu hình» dù đang chạy."""
+    for k in ("AURORA_BASE_URL", "CHATGPT_BASE_URL"):
+        monkeypatch.delenv(k, raising=False)
+    seen = []
+    monkeypatch.setattr(ai_models, "_aurora_reachable", lambda base: seen.append(base) or True)
+    au = ai_models.snapshot()["aurora"]
+    assert au["configured"] and au["reachable"] and not au["explicit"]
+    assert seen and seen[0].startswith("http://127.0.0.1:3377")

@@ -1607,7 +1607,8 @@ function fallbackSec() {
     if (m && m !== main) opts.push([m, `${p.label} · ${m.split("/").slice(1).join("/")}`]);
   }
   if (ai.local.llama.length && main !== "local") opts.push(["local", `AI trên máy · ${ai.local.llama[0]}`]);
-  if (ai.aurora.configured) opts.push(["chatgpt/gpt-5-6-mini", "Aurora · gpt-5-6-mini"]);
+  // 2026-12-01: hiện khi Aurora đang trả lời (kể cả chỉ dùng địa chỉ mặc định :3377) hoặc đã ghi rõ địa chỉ
+  if (ai.aurora.configured || ai.aurora.reachable) opts.push(["chatgpt/gpt-5-6-mini", `Aurora · gpt-5-6-mini${ai.aurora.reachable ? "" : " (chưa trả lời)"}`]);
   if (cur && !opts.some(([v]) => v === cur)) opts.push([cur, cur]);
   // 2026-11-21: sau model dự phòng (hoặc khi chưa chọn) luồng dịch tự dùng AI trên máy nếu llama-server đang chạy
   const warn = !cur ? (ai.local.llama.length && main !== "local"

@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **«Model dự phòng» không có Aurora dù Aurora đang chạy**: Cài đặt AI chỉ coi Aurora «đã cấu hình» khi
+  `pineline.config.json` ghi rõ AURORA_BASE_URL / CHATGPT_BASE_URL — phần chạy thật (core.machine) và check_env dùng cả
+  địa chỉ mặc định `http://127.0.0.1:3377/v1`. Nay snapshot dùng cùng địa chỉ đó; Aurora đang trả lời → có trong danh sách.
+  **Cần restart server + tải lại trang / app desktop** (UI desktop = /v6/, không cần build lại).
 - **«Model dùng để dịch» (nhà cung cấp tùy chỉnh) báo N model nhưng thả xuống chỉ thấy 1**: ô cũ là datalist — đã có chữ
   thì trình duyệt chỉ gợi ý model khớp chữ đó. Nay danh sách chọn thật liệt kê đủ model dịch vụ trả về; ô gõ tay giữ cho
   model ngoài danh sách. **Ctrl+F5 trang.**
