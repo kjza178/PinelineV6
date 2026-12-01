@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **Đăng nhập kênh test khi trình duyệt chặn 127.0.0.1** (như kênh đăng phim từ 11-24): sau «Đăng nhập», hộp kênh test có ô
+  dán **nguyên địa chỉ trang báo lỗi** (`…/test-channel/callback?state=…&code=…`) → «Hoàn tất đăng nhập»
+  (`POST /api/v6/test-channel/finish` → `services/test_channel_setup.finish_from_pasted`). Dán nhầm địa chỉ kênh đăng phim
+  / thiếu mã / Google báo lỗi → thông báo rõ. **Cần restart server + Ctrl+F5.**
 - **Test bản quyền hàng loạt báo «Chưa kết nối Kênh Phụ Test… bấm '🔗 Đăng nhập Kênh Test'»** (nút đó chỉ có ở trang Phim
   cũ): nút «Test bản quyền N phim» (Phim chờ làm, /v6/) giờ kiểm trước — chưa có tài khoản kênh test nào đăng nhập thì
   mở hộp quản lý kênh test. Thêm nút **«Kênh test»** trên thanh công cụ Phim chờ làm: thêm tài khoản (OAuth client JSON),

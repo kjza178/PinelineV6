@@ -110,3 +110,36 @@ def add_from_candidate(path: str, name: str = "") -> dict:
     p = Path(path)
     label = name or re.sub(r"^client_secret[_-]?", "", p.stem) or p.parent.name
     return add_project(label, p.read_text(encoding="utf-8"))
+
+
+def finish_from_pasted(pasted: str, redirect_uri: str, project_id: str = "") -> dict:
+    """2026-12-01: trình duyệt chặn / không mở được 127.0.0.1 → Google vẫn chuyển hướng tới
+    http://127.0.0.1:<cổng>/test-channel/callback?state=<project>&code=… — trang báo lỗi nhưng thanh địa chỉ CÒN mã.
+    Dán nguyên địa chỉ đó (hoặc chỉ mã code + project_id) → hoàn tất đăng nhập kênh test (như kênh đăng phim)."""
+    from urllib.parse import parse_qs, urlsplit
+    raw = (pasted or "").strip().strip('"').strip("'")
+    if not raw:
+        raise ValueError("dán địa chỉ trang trình duyệt báo lỗi sau khi đăng nhập Google (có «code=»)")
+    if "code=" in raw or "error=" in raw or raw.lower().startswith(("http://", "https://")) or "?" in raw:
+        q = parse_qs(urlsplit(raw).query if "?" in raw else raw.lstrip("?#"))
+        if q.get("error"):
+            raise ValueError(f"Google báo lỗi: {q['error'][0]} — bấm «Đăng nhập» lại (nhớ cho phép quyền YouTube)")
+        code = (q.get("code") or [""])[0]
+        state = (q.get("state") or [""])[0]
+    else:                                   # chỉ dán mã code
+        code, state = raw, ""
+    if not code:
+        raise ValueError("không thấy «code=» trong địa chỉ đã dán — chép NGUYÊN thanh địa chỉ của trang báo lỗi")
+    if state.startswith("yt-"):
+        raise ValueError("địa chỉ này là của đăng nhập KÊNH ĐĂNG PHIM — dán ở Phim đã làm → Kênh YouTube")
+    pid = state or str(project_id or "").strip()
+    if not pid:
+        raise ValueError("không biết tài khoản test nào — dán NGUYÊN địa chỉ (có «state=»)")
+    import tools.test_channel as tc
+    res = tc.finish_oauth(code, redirect_uri, project_id=pid)
+    try:   # hộp Test bản quyền tự nạp lại tài khoản (SSE, như callback thường)
+        from events.bus import bus
+        bus.publish("test_channel.changed", {"project_id": pid, "channel_title": res.get("channel_title") or ""})
+    except Exception as e:  # noqa: BLE001
+        print(f"[test-channel] publish test_channel.changed lỗi: {e}", flush=True)
+    return res

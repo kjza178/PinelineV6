@@ -2223,7 +2223,18 @@ async function testLogin(btn, pid) {
     const opened = await openExternal(r.auth_url);
     $("#test-login-hint").innerHTML = (opened ? "Đã mở trang đăng nhập Google trong trình duyệt. Chọn đúng Gmail của kênh test — đăng nhập xong hộp này tự cập nhật."
       : "Không mở được trình duyệt — chép link dưới đây dán vào trình duyệt:")
-      + `<div class="keyrow"><input readonly value="${esc(r.auth_url)}" onclick="this.select()"><button type="button" class="btn sm" data-copy>Chép link</button></div>`;
+      + `<div class="keyrow"><input readonly value="${esc(r.auth_url)}" onclick="this.select()"><button type="button" class="btn sm" data-copy>Chép link</button></div>`
+      // 2026-12-01: trình duyệt chặn 127.0.0.1 → trang lỗi nhưng thanh địa chỉ còn mã → dán vào đây (như kênh đăng phim)
+      + `<p class="small">Đăng nhập xong mà trình duyệt báo <b>không mở được trang</b> (127.0.0.1 bị chặn)? Chép <b>nguyên địa chỉ trên thanh trình duyệt</b> của trang đó (có <code>code=</code>) dán vào đây:</p>`
+      + `<div class="keyrow"><input id="tc-finish-url" placeholder="http://127.0.0.1:…/test-channel/callback?state=…&code=…"><button type="button" class="btn sm primary" data-tcfinish="${esc(pid)}">Hoàn tất đăng nhập</button></div>`;
+  });
+}
+async function testFinishPasted(btn) {
+  return act(btn, "Đã đăng nhập kênh test", async () => {
+    const url = $("#tc-finish-url")?.value.trim();
+    if (!url) throw new Error("Dán địa chỉ trang báo lỗi (có «code=») vào ô trước");
+    await api("POST", "/api/v6/test-channel/finish", { url, project_id: btn.dataset.tcfinish || "" });
+    await testLoadAccounts();
   });
 }
 function testAddForm() {
@@ -2295,6 +2306,7 @@ $("#test-acc").addEventListener("change", (e) => {
 });
 $("#test-acc").addEventListener("click", (e) => {
   const lg = e.target.closest("button[data-login]"); if (lg) return testLogin(lg, lg.dataset.login);
+  const tf = e.target.closest("button[data-tcfinish]"); if (tf) return testFinishPasted(tf);
   const ex = e.target.closest("[data-ext]"); if (ex) { e.preventDefault(); return openExternal(ex.dataset.ext); }
   if (e.target.closest("#test-reload")) { e.preventDefault(); return testLoadAccounts(); }
   const cd = e.target.closest("button[data-cand]"); if (cd) return testAdd(cd, { path: cd.dataset.cand });

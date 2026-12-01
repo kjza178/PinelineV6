@@ -94,6 +94,23 @@ def tc_add_project(body: dict):
     return {"ok": True, "project": rec}
 
 
+@router.post("/api/v6/test-channel/finish")
+def tc_finish_pasted(req: Request, body: dict):
+    """{url, project_id?} — dán địa chỉ trang lỗi sau khi đăng nhập Google khi trình duyệt chặn 127.0.0.1 (2026-12-01)."""
+    from services import test_channel_setup as tcs
+    b = body or {}
+    host = req.headers.get("host") or "127.0.0.1"
+    try:
+        return {"ok": True, **tcs.finish_from_pasted(str(b.get("url") or ""), f"http://{host}/test-channel/callback",
+                                                     str(b.get("project_id") or ""))}
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:  # noqa: BLE001 — Google từ chối mã (hết hạn / đã dùng / sai client)
+        print(f"[test-channel] hoàn tất bằng địa chỉ dán lỗi: {type(e).__name__}: {e}", flush=True)
+        raise HTTPException(400, f"Google từ chối mã đăng nhập ({e}) — mã chỉ dùng 1 lần, hết hạn sau vài phút: "
+                                 "bấm «Đăng nhập» lại rồi dán địa chỉ mới") from e
+
+
 @router.post("/api/v6/test-channel/projects/remove")
 def tc_remove_project(body: dict):
     from services import test_channel_setup as tcs
