@@ -9,12 +9,30 @@ from __future__ import annotations
 import json
 import os
 import platform
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 _CFG: dict = {}
 _cfg_file = ROOT / "pineline.config.json"
 _cfg_mtime: float = 0.0
+
+
+_CFG_ERR: dict = {"msg": "", "mt": None}
+
+
+def _read_cfg_text(p: Path) -> str:
+    """UTF-8 (có/không BOM) hoặc UTF-16 (PowerShell `>` ghi UTF-16 LE kèm BOM — vd khôi phục file bằng git show)."""
+    raw = p.read_bytes()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
+    return raw.decode("utf-8-sig")
+
+
+def config_error() -> str:
+    """Lỗi đọc pineline.config.json gần nhất ("" = đọc được / chưa có file) — cho check_env / UI."""
+    _load_cfg()
+    return _CFG_ERR.get("msg") or ""
 
 
 def _load_cfg(force: bool = False) -> None:
@@ -31,9 +49,19 @@ def _load_cfg(force: bool = False) -> None:
     if not force and _CFG and mt == _cfg_mtime:
         return
     try:
-        _CFG = json.loads(_cfg_file.read_text(encoding="utf-8"))
+        data = json.loads(_read_cfg_text(_cfg_file))
+        if not isinstance(data, dict):
+            raise ValueError(f"không phải object JSON ({type(data).__name__})")
+        _CFG = data
         _cfg_mtime = mt
-    except Exception:  # noqa: BLE001
+        _CFG_ERR["msg"] = ""
+    except Exception as e:  # noqa: BLE001
+        # 2026-12-01: trước nuốt im → mọi khoá (API key, model…) coi như trống, và lần lưu sau GHI ĐÈ cả file chỉ còn
+        # khoá vừa lưu. Nay log (1 lần / mỗi lần file đổi) + save_config giữ bản hỏng trước khi ghi.
+        msg = f"{type(e).__name__}: {e}"
+        if _CFG_ERR.get("mt") != mt:
+            print(f"[config] KHÔNG đọc được {_cfg_file}: {msg} — Cài đặt / API key sẽ coi như trống", flush=True)
+        _CFG_ERR.update(msg=msg, mt=mt)
         if not _CFG:
             _CFG = {}
 
@@ -180,6 +208,14 @@ def save_config(updates: dict) -> dict:
 
 def _save_config_locked(updates: dict, atomic_write_json) -> dict:
     _load_cfg(force=True)
+    if _cfg_file.exists() and _CFG_ERR.get("msg"):
+        # file hỏng → giữ bản cũ để cứu, rồi mới ghi (không lặng lẽ mất cấu hình)
+        bad = _cfg_file.with_name(f"{_cfg_file.name}.unreadable-{time.strftime('%Y%m%d_%H%M%S')}")
+        try:
+            os.replace(_cfg_file, bad)
+            print(f"[config] {_cfg_file.name} không đọc được ({_CFG_ERR['msg']}) → giữ bản cũ ở {bad.name}", flush=True)
+        except OSError as e:
+            raise RuntimeError(f"{_cfg_file.name} không đọc được ({_CFG_ERR['msg']}) và không giữ được bản cũ: {e}") from e
     data = dict(_CFG) if isinstance(_CFG, dict) else {}
     for k, v in (updates or {}).items():
         k = str(k).strip()

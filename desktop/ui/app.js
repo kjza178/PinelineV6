@@ -77,6 +77,15 @@ async function enqueueIds(ids) {
   return msg.charAt(0).toUpperCase() + msg.slice(1);
 }
 
+// 2026-12-01: ô API key — trình duyệt (Chrome / WebView2) tự điền MẬT KHẨU đã lưu vào mọi <input type="password"> (bỏ qua
+// autocomplete="off") → bấm «Lưu» ghi đè key đúng bằng mật khẩu cũ → 401 «sai API key». Ô key giờ là type="text" che bằng
+// CSS (.secret) nên không bị tự điền; thêm chốt: chỉ lấy giá trị người dùng thật sự gõ / dán trong lần mở trang này.
+document.addEventListener("input", (e) => { if (e.target.matches?.("input.secret") && e.isTrusted) e.target.dataset.typed = "1"; });
+function typedKey(el) {
+  if (!el || el.dataset.typed !== "1") return "";
+  return el.value.trim();
+}
+
 // Gộp nhịp: nhiều lời gọi trong `ms` → chạy 1 lần cuối (không dùng vòng hẹn giờ lặp).
 function debounce(fn, ms) {
   let t = null;
@@ -1252,7 +1261,7 @@ function aiFuncRow(f) {
 function aiProviderRow(p) {
   const status = p.has_key ? `<span class="tag ok">đã có key ${esc(p.key_hint)}</span>` : '<span class="tag warn">chưa có key</span>';
   return `<tr data-prov="${esc(p.name)}"><td><b>${esc(p.label)}</b>${p.custom ? ' <span class="tag">tùy chỉnh</span>' : ""}<div class="mut small">${esc(p.key_key)}</div>${p.custom ? `<button type="button" class="btn sm" data-ai="cdel">Xoá</button>` : ""}</td>`
-    + `<td>${status}<input type="password" class="ai-key" placeholder="${p.has_key ? "Dán key mới để thay" : "Dán API key"}" autocomplete="off">`
+    + `<td>${status}<input type="text" class="ai-key secret" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="${p.has_key ? "Dán key mới để thay" : "Dán API key"}" autocomplete="off">`
     + `${p.has_key ? '<label class="row small"><input type="checkbox" class="ai-clear"> Xoá key</label>' : ""}</td>`
     + `<td><input class="ai-base" value="${esc(p.base_url)}" placeholder="${esc(p.default_base)}" spellcheck="false">`
     + `<label class="row small" title="max_tokens tối đa mỗi lần gọi (${esc(p.max_tokens_key)}). Lô dịch tự thu nhỏ cho vừa (~90 token/câu). Chỉ nâng khi model hỗ trợ — quá trần model, nhà cung cấp trả lỗi 400.">Trần output <input class="ai-maxtok" inputmode="numeric" size="7" value="${esc(p.max_tokens)}" placeholder="${esc(p.max_tokens_default)}"> token</label>`
@@ -1300,7 +1309,7 @@ function aiCollect() {
   }
   for (const tr of document.querySelectorAll("#ai-body tr[data-prov]")) {
     const p = ai.providers.find((x) => x.name === tr.dataset.prov), pc = {};
-    const key = tr.querySelector(".ai-key").value.trim(), base = tr.querySelector(".ai-base").value.trim();
+    const key = typedKey(tr.querySelector(".ai-key")), base = tr.querySelector(".ai-base").value.trim();
     if (key) pc.api_key = key;
     if (tr.querySelector(".ai-clear")?.checked) pc.clear_key = true;
     if (base !== p.base_url) pc.base_url = base;
@@ -1348,7 +1357,7 @@ async function aiAction(btn) {
     const tr = btn.closest("tr"), res = tr.querySelector(".ai-res");
     const p = ai.providers.find((x) => x.name === tr.dataset.prov);
     const body = { provider: p.name };
-    const key = tr.querySelector(".ai-key").value.trim(), base = tr.querySelector(".ai-base").value.trim();
+    const key = typedKey(tr.querySelector(".ai-key")), base = tr.querySelector(".ai-base").value.trim();
     if (key) body.api_key = key;                  // key vừa dán, chưa lưu: chỉ dùng để hỏi, không ghi
     if (base && base !== p.base_url) body.base_url = base;
     res.textContent = "đang hỏi…"; res.className = "small ai-res mut"; btn.disabled = true;
@@ -1366,7 +1375,7 @@ async function aiAction(btn) {
     const tr = btn.closest("tr"), res = tr.querySelector(".ai-res");
     let model = btn.dataset.model;
     if (!model) { const f = ai.functions.find((x) => x.id === btn.dataset.fn); model = tr.querySelector(".ai-model")?.value.trim() || f?.effective; }
-    if (tr.dataset.prov && tr.querySelector(".ai-key").value.trim()) { res.textContent = "Lưu key trước rồi thử"; res.className = "small ai-res err"; return; }
+    if (tr.dataset.prov && typedKey(tr.querySelector(".ai-key"))) { res.textContent = "Lưu key trước rồi thử"; res.className = "small ai-res err"; return; }
     res.textContent = "đang thử…"; res.className = "small ai-res mut"; btn.disabled = true;
     try {
       const r = await api("POST", "/api/v6/ai/test", { model });
@@ -1421,7 +1430,7 @@ function customAddForm() {
     <div class="field"><div class="lbl"><b>Tên hiển thị</b><span>Vd «OpenRouter», «Máy chủ AI của Nam».</span></div><div class="ctl"><input id="cp-label" autocomplete="off"></div></div>
     <div class="field"><div class="lbl"><b>Tên ngắn</b><span>Chữ thường không dấu, số, «_». Thành tiền tố model: <code>tên/model</code>.</span></div><div class="ctl"><input id="cp-name" autocomplete="off" spellcheck="false" placeholder="vd openrouter"></div></div>
     <div class="field"><div class="lbl"><b>Địa chỉ API</b><span>Phần trước <code>/chat/completions</code>, thường kết thúc bằng <code>/v1</code>.</span></div><div class="ctl"><input id="cp-base" autocomplete="off" spellcheck="false" placeholder="https://…/v1"></div></div>
-    <div class="field"><div class="lbl"><b>API key</b><span>Chỉ lưu trên máy này (pineline.config.json), không lên git.</span></div><div class="ctl"><input type="password" id="cp-key" autocomplete="off"></div></div>
+    <div class="field"><div class="lbl"><b>API key</b><span>Chỉ lưu trên máy này (pineline.config.json), không lên git.</span></div><div class="ctl"><input type="text" id="cp-key" class="secret" spellcheck="false" data-lpignore="true" data-1p-ignore autocomplete="off"></div></div>
     <div class="actions"><span id="cp-status" class="small grow"></span><button type="button" class="btn primary" id="cp-save">Thêm & kiểm tra</button></div>`;
 }
 function onCpTpl() {
@@ -1433,7 +1442,7 @@ function onCpTpl() {
 async function customSave(btn) {
   const st = $("#cp-status");
   const body = { name: $("#cp-name").value.trim(), label: $("#cp-label").value.trim(), base_url: $("#cp-base").value.trim(),
-    api_key: $("#cp-key").value.trim(), template: $("#cp-tpl").value };
+    api_key: typedKey($("#cp-key")), template: $("#cp-tpl").value };
   btn.disabled = true; st.innerHTML = '<span class="sub">Đang lưu…</span>';
   try {
     ai = await api("POST", "/api/v6/ai/custom-provider", body);
@@ -1473,7 +1482,7 @@ function paintAISimple() {
     const conc = pr?.concurrency || 32;
     detail = `
       <div class="field"><div class="lbl"><b>API key</b><span>Lấy ở trang tài khoản ${esc(p.name)}. Chỉ lưu trên máy này.</span></div>
-        <div class="ctl"><div class="keyrow"><input type="password" id="prov-key" autocomplete="off" placeholder="${pr?.has_key ? `Đã lưu (${esc(pr.key_hint)}) — dán key mới để thay` : "Dán API key"}">
+        <div class="ctl"><div class="keyrow"><input type="text" id="prov-key" class="secret" spellcheck="false" data-lpignore="true" data-1p-ignore autocomplete="off" placeholder="${pr?.has_key ? `Đã lưu (${esc(pr.key_hint)}) — dán key mới để thay` : "Dán API key"}">
           <button type="button" class="btn" id="prov-test">Kiểm tra</button></div><div id="prov-status" class="small">${pr?.has_key ? '<span class="ok">✓ Đã có key</span>' : ""}</div></div></div>
       <div class="field"><div class="lbl"><b>Tốc độ dịch</b><span>Số phần phim dịch cùng lúc. Nhanh hơn không tốn thêm tiền.</span></div>
         <div class="ctl"><div class="seg">${SPEEDS.map(([n, t, d]) => `<label title="${esc(d)}"><input type="radio" name="prov-speed" value="${n}"${Math.abs(conc - n) === Math.min(...SPEEDS.map(([m]) => Math.abs(conc - m))) ? " checked" : ""}>${esc(t)}</label>`).join("")}</div></div></div>`;
@@ -1609,7 +1618,7 @@ async function fallbackSave(btn) {
   });
 }
 async function provSaveKey() {
-  const key = $("#prov-key")?.value.trim();
+  const key = typedKey($("#prov-key"));
   const speed = document.querySelector('input[name="prov-speed"]:checked')?.value;
   const pc = {};
   if (key) pc.api_key = key;
@@ -1630,7 +1639,7 @@ async function provTest(btn) {
   try {
     await provSaveKey();
     const r = await api("POST", "/api/v6/ai/models", { provider: aiPick });
-    $("#prov-key").value = "";
+    $("#prov-key").value = ""; delete $("#prov-key").dataset.typed;
     if (customProvs().some((x) => x.name === aiPick)) {
       cprovModels[aiPick] = r.models;
       const keep = $("#prov-model")?.value.trim();

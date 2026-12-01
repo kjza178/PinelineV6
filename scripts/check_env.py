@@ -162,7 +162,14 @@ def check_config_files() -> None:
                 if need else "Không bắt buộc")
             continue
         try:
-            json.loads(p.read_text(encoding="utf-8"))
+            raw = p.read_bytes()
+            if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+                # 2026-12-01: PowerShell `>` ghi UTF-16 — Pineline đọc được (core.config) nhưng nên đổi về UTF-8
+                json.loads(raw.decode("utf-16"))
+                row(name, WARN, f"{p} (UTF-16)", "Đọc được, nhưng nên lưu lại dạng UTF-8 (khôi phục bằng git show trong cmd, "
+                                                 "không phải PowerShell)")
+                continue
+            json.loads(raw.decode("utf-8-sig"))
             row(name, OK, str(p))
         except Exception as e:  # noqa: BLE001
             row(name, MISS, f"JSON lỗi: {str(e)[:80]}", "Sửa cú pháp JSON (dấu phẩy, ngoặc kép, \\\\ trong đường dẫn)")

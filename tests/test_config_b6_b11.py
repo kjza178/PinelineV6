@@ -46,3 +46,28 @@ def test_review_r1_key_only_in_config_json_kept(tmp_path, monkeypatch):
     monkeypatch.delenv("AGENT_BASE_URL")
     config.inject_env()
     assert config.get("AGENT_BASE_URL") == "http://x/v1"
+
+
+def test_config_utf16_file_read(tmp_path, monkeypatch):
+    """2026-12-01: pineline.config.json ghi bằng PowerShell `>` (UTF-16 + BOM) — trước bị coi là trống, im lặng."""
+    f = _setup(tmp_path, monkeypatch, {})
+    f.write_bytes(json.dumps({"SIMPLE_MODEL": "deepseek/x"}).encode("utf-16"))
+    config._load_cfg(force=True)
+    assert config.get("SIMPLE_MODEL") == "deepseek/x" and config.config_error() == ""
+
+
+def test_corrupt_config_backed_up_before_save(tmp_path, monkeypatch):
+    f = _setup(tmp_path, monkeypatch, {})
+    f.write_text("{hỏng", encoding="utf-8")
+    config._load_cfg(force=True)
+    assert config.config_error()
+    config.save_config({"K": "v"})
+    assert json.loads(f.read_text(encoding="utf-8")) == {"K": "v"}
+    assert [p.name for p in tmp_path.glob("pineline.config.json.unreadable-*")]      # bản cũ còn giữ
+
+
+def test_clean_key():
+    from core.ai_models import clean_key
+    assert clean_key("  Bearer sk-abc​123\n") == "sk-abc123"
+    assert clean_key('"sk-abc"') == "sk-abc"
+    assert clean_key("﻿sk-a b ") == "sk-ab"

@@ -1,6 +1,13 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **API key nhà cung cấp «Kiểm tra» OK nhưng bấm Lưu xong lại báo 401 sai key**: các ô key là `type="password"` →
+  Chrome / WebView2 tự điền MẬT KHẨU đã lưu cho 127.0.0.1 vào các ô key (kể cả ô ẩn của bảng nhà cung cấp), bỏ qua
+  `autocomplete="off"`; nút Lưu gom ô key không trống → ghi đè key đúng bằng mật khẩu cũ. Nay ô key là `type="text"` che
+  bằng CSS (`input.secret`, không bị tự điền) và chỉ lấy giá trị người dùng thật sự gõ / dán (`typedKey`). Key được làm
+  sạch khi lưu và khi đọc (ký tự vô hình, xuống dòng, ngoặc, chữ «Bearer »). `pineline.config.json` dạng UTF-16 (ghi bằng
+  PowerShell `>`) đọc được; file hỏng → log + giữ bản `.unreadable-<giờ>` trước khi ghi (trước: im lặng coi như trống
+  rồi lần lưu sau ghi đè mất cấu hình). **Cần restart server + F5 trang.** Key đã bị ghi đè thì dán lại một lần.
 - **Port V2 — Hongguo Downloader mới (WinUI 2.0.17 / Engine 3.0.19)** (V2 `d291fac`). **Cần restart server.**
   - Browse trống «No results · rank_fallback»: Engine 3.x `feed.page` lỗi NPE («Could not load catalog feed: Object
     reference not set…») → `discover.channel` (cursor) + `feed.panel` (facets); thể loại cũ → kênh mới

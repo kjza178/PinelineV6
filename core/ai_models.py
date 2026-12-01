@@ -176,6 +176,18 @@ def _provider(name: str):
     return hit[0]
 
 
+_INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00a0\u202f"), None)
+
+
+def clean_key(key: str | None) -> str:
+    """2026-12-01: key dán từ trang web hay lẫn ký tự vô hình (zero-width, NBSP, BOM), xuống dòng, dấu ngoặc, hoặc cả chữ
+    «Bearer » → nhà cung cấp trả 401 «sai API key» dù key đúng. Bỏ hết những thứ đó (key không bao giờ chứa khoảng trắng)."""
+    s = str(key or "").translate(_INVISIBLE).strip().strip("\"'`").strip()
+    if s.lower().startswith("bearer "):
+        s = s[7:].strip()
+    return "".join(s.split())
+
+
 def fetch_models(name: str, *, api_key: str | None = None, base_url: str | None = None) -> dict:
     """Danh sách model THẬT của nhà cung cấp (GET /models bằng key đã lưu, hoặc key/URL vừa gõ chưa lưu).
     → {provider, models: ["deepseek/<id>"…], suggested, fetched_at}. Lỗi mạng/key → ValueError (thông báo rõ)."""
@@ -186,7 +198,7 @@ def fetch_models(name: str, *, api_key: str | None = None, base_url: str | None 
     if b and not re.match(r"^https?://", b):
         raise ValueError(f"{p.label}: địa chỉ phải bắt đầu bằng http:// hoặc https://")
     try:
-        ids = providers.list_models(p, api_key=api_key, base_url=b or None)
+        ids = providers.list_models(p, api_key=clean_key(api_key) or None, base_url=b or None)
     except LLMUnavailable as e:
         raise ValueError(str(e)) from e
     pick = providers.pick_model(ids)
@@ -384,6 +396,7 @@ def save_custom_provider(spec: dict, *, api_key: str | None = None, editing: str
     pre_new = custom.env_prefix(item["name"])
     if editing and editing != item["name"]:
         old = _provider(editing)
+        api_key = clean_key(api_key)
         if not str(api_key or "").strip() and old.key():
             updates[f"{pre_new}_API_KEY"] = old.key()
         # B13 (2026-11-29): đổi tên → giữ MAX_TOKENS / CONCURRENCY đã chỉnh (trước bị xoá, về mặc định)
@@ -394,8 +407,8 @@ def save_custom_provider(spec: dict, *, api_key: str | None = None, editing: str
                 updates[f"{pre_new}_{suf}"] = v
         for suf in ("API_KEY", "BASE_URL", "MAX_TOKENS", "CONCURRENCY", "LOT_MAX", "MAX_INPUT_TOKENS", "REASONING_EFFORT"):
             updates[f"{custom.env_prefix(editing)}_{suf}"] = None
-    if str(api_key or "").strip():
-        updates[f"{pre_new}_API_KEY"] = str(api_key).strip()
+    if clean_key(api_key):
+        updates[f"{pre_new}_API_KEY"] = clean_key(api_key)
     updates[f"{pre_new}_BASE_URL"] = None             # địa chỉ nằm trong danh sách — bỏ bản ghi đè cũ
     save_config(updates)
     return {"changed": sorted(updates), "provider": item["name"], **snapshot()}
@@ -466,8 +479,8 @@ def apply(models: dict | None = None, *, plan_mode: str | None = None, providers
         pc = pc or {}
         if pc.get("clear_key"):
             updates[p.key_keys[0]] = None
-        elif str(pc.get("api_key") or "").strip():
-            updates[p.key_keys[0]] = str(pc["api_key"]).strip()
+        elif clean_key(pc.get("api_key")):
+            updates[p.key_keys[0]] = clean_key(pc["api_key"])
         if "base_url" in pc:
             b = str(pc.get("base_url") or "").strip().rstrip("/")
             if b and not re.match(r"^https?://", b):

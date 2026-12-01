@@ -59,6 +59,12 @@ class Provider:
         for k in self.key_keys:
             v = _cfg(k)
             if v:
+                # 2026-12-01: key lưu từ trước có thể lẫn ký tự vô hình / «Bearer » → 401 dù key đúng (core.ai_models)
+                try:
+                    from core.ai_models import clean_key
+                    v = clean_key(v) or v
+                except Exception as e:  # noqa: BLE001
+                    print(f"[providers] làm sạch key {k} lỗi: {e}", flush=True)
                 return v
         return ""
 
