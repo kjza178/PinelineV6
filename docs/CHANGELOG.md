@@ -1,6 +1,12 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **5 route «Test bản quyền» của trang Phim cũ luôn lỗi 500** (`/library/clear-samples`, `/library/enqueue-test`,
+  `/library/test-url`, `/library/scan-queue`; `http_routes/routes_films.py`): gọi hàm không có trong `tools/lib_check`
+  → nay gọi đúng `clear_samples` / `add_to_yt_queue` / `test_library_by_url` / `scan_all_lib_from_yt_queue`, đọc đúng
+  trường films_ui gửi (như sidecar cũ). `/library/cut-sample` truyền độ dài vào chỗ «giây bắt đầu» (cắt 90 s thành bắt
+  đầu từ giây 90) → nay `start_sec` / `dur_sec` riêng. Kết quả ok=false → 400. Test BQ ở /v6/ (kênh test) không đổi.
+  **Cần restart server.**
 - **«Model dự phòng» không có Aurora dù Aurora đang chạy**: Cài đặt AI chỉ coi Aurora «đã cấu hình» khi
   `pineline.config.json` ghi rõ AURORA_BASE_URL / CHATGPT_BASE_URL — phần chạy thật (core.machine) và check_env dùng cả
   địa chỉ mặc định `http://127.0.0.1:3377/v1`. Nay snapshot dùng cùng địa chỉ đó; Aurora đang trả lời → có trong danh sách.

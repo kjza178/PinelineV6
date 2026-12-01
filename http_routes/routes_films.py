@@ -287,55 +287,90 @@ def library_set_block_status(payload: Dict[str, Any] = Body(...)):
     return {"ok": True, "record": rec}
 
 
+# 2026-12-01: 5 route «Test bản quyền» của trang Phim cũ (films_ui.html) gọi hàm KHÔNG có trong tools/lib_check
+# (clear_all_samples / enqueue_test_upload / test_url_copyright / scan_queue_status) → luôn 500; /library/cut-sample
+# truyền độ dài vào chỗ «giây bắt đầu». Nay gọi đúng hàm, đọc đúng trường films_ui gửi. Route mỏng — logic ở lib_check.
+def _num(v, default: float) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _lib_reply(r):
+    """Như sidecar cũ (agents/agent_tele_cmd): kết quả ok=false → 400 (UI hiện lỗi)."""
+    if isinstance(r, dict) and r.get("ok") is False:
+        return JSONResponse(r, status_code=400)
+    return r
+
+
+def _lib_err(what: str, e: Exception):
+    print(f"[films] {what} lỗi: {type(e).__name__}: {e}", flush=True)
+    return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
 @router.post("/library/clear-samples")
-def library_clear_samples():
+def library_clear_samples(payload: Dict[str, Any] = Body(default={})):
     try:
         import tools.lib_check as lib_check
-        return lib_check.clear_all_samples()
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+        return lib_check.clear_samples(older_than_hours=_num((payload or {}).get("older_than_hours"), 0))
+    except Exception as e:  # noqa: BLE001
+        return _lib_err("dọn mẫu test", e)
 
 
 @router.post("/library/cut-sample")
 def library_cut_sample(payload: Dict[str, Any] = Body(...)):
     try:
         import tools.lib_check as lib_check
-        name = str(payload.get("name") or "").strip()
-        dur = int(payload.get("duration") or 60)
-        return lib_check.cut_sample(name, dur)
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+        b = payload or {}
+        name = str(b.get("name") or "").strip()
+        if not name:
+            return JSONResponse({"ok": False, "error": "thiếu tên phim (name)"}, status_code=400)
+        start = int(_num(b.get("start_sec"), 60))
+        dur = int(_num(b.get("dur_sec") or b.get("duration"), 90))
+        return _lib_reply(lib_check.cut_sample(name, start_sec=max(0, start), dur_sec=max(5, dur),
+                                               title_vi=str(b.get("title_vi") or "").strip()))
+    except Exception as e:  # noqa: BLE001
+        return _lib_err("cắt mẫu test", e)
 
 
 @router.post("/library/enqueue-test")
 def library_enqueue_test(payload: Dict[str, Any] = Body(...)):
     try:
         import tools.lib_check as lib_check
-        name = str(payload.get("name") or "").strip()
-        privacy = str(payload.get("privacy") or "unlisted")
-        account = str(payload.get("account") or "default")
-        return lib_check.enqueue_test_upload(name, privacy=privacy, account=account)
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+        b = payload or {}
+        name = str(b.get("name") or "").strip()
+        if not name:
+            return JSONResponse({"ok": False, "error": "thiếu tên phim (name)"}, status_code=400)
+        return _lib_reply(lib_check.add_to_yt_queue(
+            name, sample_path=str(b.get("sample_path") or "").strip(), privacy=str(b.get("privacy") or "unlisted"),
+            account=str(b.get("account") or "default"), title_vi=str(b.get("title_vi") or "").strip()))
+    except Exception as e:  # noqa: BLE001
+        return _lib_err("xếp mẫu test vào hàng đăng", e)
 
 
 @router.post("/library/test-url")
 def library_test_url(payload: Dict[str, Any] = Body(...)):
     try:
         import tools.lib_check as lib_check
-        url = str(payload.get("url") or "").strip()
-        return lib_check.test_url_copyright(url)
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+        b = payload or {}
+        name = str(b.get("name") or "").strip()
+        url = str(b.get("url") or b.get("video_id") or "").strip()
+        if not name or not url:
+            return JSONResponse({"ok": False, "error": "cần tên phim (name) và link / ID YouTube (url)"},
+                                status_code=400)
+        return _lib_reply(lib_check.test_library_by_url(name, url))
+    except Exception as e:  # noqa: BLE001
+        return _lib_err("kiểm link test", e)
 
 
 @router.post("/library/scan-queue")
-def library_scan_queue():
+def library_scan_queue(payload: Dict[str, Any] = Body(default={})):
     try:
         import tools.lib_check as lib_check
-        return lib_check.scan_queue_status()
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+        return _lib_reply(lib_check.scan_all_lib_from_yt_queue(check_live=bool((payload or {}).get("check_live", True))))
+    except Exception as e:  # noqa: BLE001
+        return _lib_err("quét hàng đăng test", e)
 
 
 # ─── Kênh Phụ Test (Burner Channel) API ──────────────────────────────────────
