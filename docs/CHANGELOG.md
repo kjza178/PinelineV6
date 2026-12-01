@@ -1,6 +1,9 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **Phim chờ làm: phim «Đã làm» ghi rõ vì sao** (rê chuột lên nhãn / cột trạng thái ở chế độ Danh sách): «job <id> (thư mục
+  work)» hoặc «films.db: job <id>» — trước 41/41 «đã làm» mà không biết do đâu (`disk_library._done_by`,
+  `film_db.source_key_jobs`). Lọc mặc định «Chưa làm» ẩn phim đã làm → đổi bộ lọc «Tất cả» để thấy. **Restart + Ctrl+F5.**
 - **Đăng nhập kênh test khi trình duyệt chặn 127.0.0.1** (như kênh đăng phim từ 11-24): sau «Đăng nhập», hộp kênh test có ô
   dán **nguyên địa chỉ trang báo lỗi** (`…/test-channel/callback?state=…&code=…`) → «Hoàn tất đăng nhập»
   (`POST /api/v6/test-channel/finish` → `services/test_channel_setup.finish_from_pasted`). Dán nhầm địa chỉ kênh đăng phim

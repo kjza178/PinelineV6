@@ -2056,7 +2056,7 @@ function diskActs(it) {
 function diskCard(it) {
   const [t, cls] = DISK_ST[it.state] || [it.state, ""], pick = it.state !== "merging";
   return `<article class="lib-card${diskPicked.has(it.name) ? " picked" : ""}${pick ? " can-pick" : ""}" data-name="${esc(it.name)}" title="${esc(it.path || it.folder || "")}">`
-    + `<div class="poster">${diskPoster(it)}<span class="tag ${cls} st">${esc(t)}</span>${pick ? `<span class="pick" aria-hidden="true">✓</span>` : ""}</div>`
+    + `<div class="poster">${diskPoster(it)}<span class="tag ${cls} st"${it.done_by ? ` title="Coi là đã làm vì: ${esc(it.done_by)}"` : ""}>${esc(t)}</span>${pick ? `<span class="pick" aria-hidden="true">✓</span>` : ""}</div>`
     + `<div class="tt">${esc(it.title)}</div><div class="tvi">${esc(it.title_vi || "")}</div><div class="meta">${esc(diskMeta(it))} ${diskBlockTag(it)}</div>`
     + (it.merge_error ? `<div class="err small">Gộp lỗi: ${esc(it.merge_error)}</div>${/KHÔNG gộp/.test(it.merge_error) ? '<button class="btn sm ghost" data-disk="merge-force">Gộp bỏ qua tập lỗi</button>' : ""}` : "")
     + `<div class="acts">${diskActs(it)}</div></article>`;
@@ -2070,7 +2070,7 @@ function diskRow(it) {
     + `${it.merge_error ? `<div class="err small">Gộp lỗi: ${esc(it.merge_error)}</div>${/KHÔNG gộp/.test(it.merge_error) ? '<button class="btn sm ghost" data-disk="merge-force">Gộp bỏ qua tập lỗi</button>' : ""}` : ""}</td>`
     + `<td>${it.episodes > 1 ? `${it.episodes} tập` : ""}</td><td>${esc(fmtSize(it.size))}</td>`
     + `<td>${it.mtime ? esc(new Date(it.mtime * 1000).toLocaleDateString("vi-VN")) : ""}</td>`
-    + `<td><span class="tag ${cls}">${esc(t)}</span></td><td>${diskBlockTag(it)}</td><td class="acts">${diskActs(it)}</td></tr>`;
+    + `<td><span class="tag ${cls}"${it.done_by ? ` title="Coi là đã làm vì: ${esc(it.done_by)}"` : ""}>${esc(t)}</span>${it.done_by ? `<div class="mut small">${esc(it.done_by)}</div>` : ""}</td><td>${diskBlockTag(it)}</td><td class="acts">${diskActs(it)}</td></tr>`;
 }
 function paintDisk() {
   if (!disk?.ok) return;

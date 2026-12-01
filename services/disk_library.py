@@ -54,8 +54,18 @@ def _keys(p: str | Path) -> set[str]:
     return out
 
 
-def _is_done(p: str | Path, done: set[str]) -> bool:
-    return bool(_keys(p) & done)
+def _is_done(p: str | Path, done) -> bool:
+    return bool(_keys(p) & set(done))
+
+
+def _done_by(p: str | Path, done) -> str:
+    """2026-12-01: vì sao phim bị coi «đã làm» — «job <id> (work)» / «films.db: job <id>» (done là dict khoá → nguồn)."""
+    if not isinstance(done, dict):
+        return ""
+    for k in _keys(p):
+        if k in done:
+            return done[k]
+    return ""
 
 
 def root() -> Path:
@@ -187,9 +197,9 @@ def _last_hg_root() -> Path | None:
     return p if p and p.is_dir() else None
 
 
-def _imported() -> set[str]:
-    """Nguồn đã làm job: job trong work root + films.db (cả job đã xoá thư mục)."""
-    out: set[str] = set()
+def _imported() -> dict[str, str]:
+    """Nguồn đã làm job: job trong work root + films.db (cả job đã xoá thư mục). → {khoá đường dẫn: nguồn (để giải thích)}."""
+    out: dict[str, str] = {}
     from core.instance import work_root_now
     wr = work_root_now(Path("work"))
     if wr.is_dir():
@@ -203,12 +213,19 @@ def _imported() -> set[str]:
                 print(f"[disk_library] đọc {mf} lỗi: {e}", flush=True)
                 continue
             if op:
-                out |= _keys(op)
+                for k in _keys(op):
+                    out.setdefault(k, f"job {d.name} (thư mục work)")
     try:
         import core.film_db as film_db
-        for k in film_db.source_keys():
+        try:
+            jobs = film_db.source_key_jobs()
+        except Exception as e:  # noqa: BLE001
+            print(f"[disk_library] đọc job theo nguồn trong films.db lỗi: {e}", flush=True)
+            jobs = {k: "" for k in film_db.source_keys()}
+        for k, jid in jobs.items():
             if k:
-                out |= _keys(k)
+                for kk in _keys(k):
+                    out.setdefault(kk, f"films.db: job {jid}" if jid else "films.db")
     except Exception as e:  # noqa: BLE001
         print(f"[disk_library] đọc films.db lỗi (bỏ qua phần đã làm cũ): {e}", flush=True)
     return out
@@ -264,7 +281,8 @@ def scan(lib: Path | None = None, fresh: bool = False) -> dict:
             continue
         if p.is_file():
             if p.suffix.lower() in VIDEO_EXT and not p.name.endswith((".tmp.mp4", ".part")):
-                items.append(_item(p.name, p.stem, p, "done" if _is_done(p, done) else "ready", episodes=1))
+                items.append(_item(p.name, p.stem, p, "done" if _is_done(p, done) else "ready", episodes=1,
+                                   done_by=_done_by(p, done)))
             continue
         if not p.is_dir():
             continue
@@ -306,7 +324,7 @@ def scan(lib: Path | None = None, fresh: bool = False) -> dict:
                            fragments=n if info.get("merged_file") else 0,
                            size=size, mtime=p.stat().st_mtime, merge_error=errs.get(p.name, ""),
                            in_hongguo=bool(hgi), has_poster=any((p / x).is_file() for x in POSTER_NAMES),
-                           stale_new=stale_new))
+                           stale_new=stale_new, done_by=_done_by(f, done) if (f is not None and state == "done") else ""))
     try:
         import core.film_db as film_db
         blocks = film_db.list_library_blocks()

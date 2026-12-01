@@ -625,6 +625,13 @@ def source_keys() -> set[str]:
         return {r[0] for r in con.execute("SELECT source_key FROM films WHERE source_key <> ''")}
 
 
+def source_key_jobs() -> dict[str, str]:
+    """source_key → job_id (job gần nhất) — để «Phim chờ làm» nói rõ phim nào bị coi «đã làm» do bản ghi nào (2026-12-01)."""
+    with _lock, connect() as con:
+        rows = con.execute("SELECT source_key, job_id FROM films WHERE source_key <> '' ORDER BY updated_at").fetchall()
+    return {r[0]: r[1] for r in rows}
+
+
 def series_ids() -> set[str]:
     with _lock, connect() as con:
         return {r[0] for r in con.execute("SELECT hg_series_id FROM films WHERE hg_series_id <> ''")}

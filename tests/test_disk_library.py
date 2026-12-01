@@ -237,3 +237,10 @@ def test_f7_done_recognized_through_junction(lib, tmp_path, monkeypatch):
         json.dumps({"request": {"orig_path": str(link / "BoC" / "001.mp4")}}), encoding="utf-8")
     by = {it["name"]: it for it in dl.scan()["items"]}
     assert by["BoC"]["state"] == "done"
+
+
+def test_done_by_explains_why(lib):
+    """2026-12-01: phim «đã làm» ghi rõ do job nào (thư mục work / films.db) — 41/41 «đã làm» mà không biết vì sao."""
+    by = {it["name"]: it for it in dl.scan()["items"]}
+    assert by["le.mp4"]["state"] == "done" and by["le.mp4"]["done_by"] == "job job1 (thư mục work)"
+    assert by["BoA"].get("done_by", "") == ""
