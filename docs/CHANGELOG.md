@@ -1,6 +1,13 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **Đăng song song: 1 cặp (job, kênh) có thể chạy 2 lần** (CI bắt được, test chập chờn): publish_job xong tự gọi
+  «chạy tiếp hàng đăng» → có lúc 2 bộ điều phối song song, bộ thứ 2 cầm danh sách hàng đăng cũ và chạy lại lượt vừa
+  xong (thực tế YouTube không bị đăng trùng nhờ kiểm «kênh này đã đăng», nhưng sinh tiêu đề AI thừa). Nay chỉ 1 bộ điều
+  phối (`_dispatch_lock`), đọc lại hàng đăng ngay trước khi chạy 1 lượt, và kiểm lại hàng sau khi nhả khoá (không bỏ
+  sót bản ghi mới). Test `test_concurrent_dispatchers_never_publish_twice`.
+
+## 2026-12-01
 - **«Chưa có Hongguo 2 trên máy» dù đã cài ở chỗ khác**: thư mục engine Hongguo 2 trước cứng
   `%LOCALAPPDATA%\HongguoWinUI\current\engine` (hoặc env `HG_ENGINE_DIR`). Nay: Cài đặt → Thư mục → «Engine Hongguo 2»
   (khoá `HG2_ENGINE_DIR`) > env > tự dò (bản cài theo phiên bản, `%LOCALAPPDATA%\Programs`, `Program Files`). Ô cài đặt

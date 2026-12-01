@@ -160,3 +160,20 @@ def test_resume_expired_or_changed_file_starts_fresh(pub):
     assert ap._resume_attach(_Req(_Http(404)), sess2, video) is None and not sess2.exists()
     video.write_bytes(b"y" * 11)                                   # file đổi (render lại) → khoá phiên khác
     assert ap._resume_path(video, "UC1") != sess2
+
+
+def test_concurrent_dispatchers_never_publish_twice(pub, monkeypatch):
+    """CI 2026-12-01: 2 bộ điều phối chạy cùng lúc (publish_job xong tự gọi drain) → 1 cặp đăng 2 lần."""
+    log = []
+    _slow_internal(monkeypatch, log, hold=0.3)
+    monkeypatch.setattr(ap, "_drain_publish_queue_async", lambda *a, **k: threading.Thread(
+        target=ap._drain_publish_queue_loop, daemon=True).start())          # như thật: luồng drain thứ 2
+    for acc in ("UC1", "UC2", "UC3"):
+        ap._enqueue_job_record("J1", account_id=acc, force=True)
+    ts = [threading.Thread(target=ap._drain_publish_queue_loop) for _ in range(3)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    time.sleep(1.5)
+    assert sorted(log) == [("J1", "UC1"), ("J1", "UC2"), ("J1", "UC3")]

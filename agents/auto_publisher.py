@@ -87,6 +87,7 @@ _tl = threading.local()                 # _tl.key = khoá (job, kênh) của lư
 _skip_keys: dict[str, threading.Event] = {}
 _ACTIVE_INFO: dict[str, dict] = {}      # khoá → {job_id, account_id, title, stage, progress}
 _split_locks: dict[str, threading.Lock] = {}
+_dispatch_lock = threading.Lock()      # chỉ 1 bộ điều phối hàng đăng chạy một lúc (2026-12-01)
 
 
 def upload_concurrency() -> int:
@@ -1111,7 +1112,28 @@ def _drain_publish_queue_loop() -> None:
     video lên 1 kênh song song (2026-11-30; trước: lấy items[0] tuần tự). Chỉ bản ghi của instance này
     (_own_record). Hết hạn mức YouTube → ngừng nhận lượt mới (lượt đang chạy làm nốt)."""
     global _quota_until
-    running: dict[str, threading.Thread] = {}
+    # fix 2026-12-01 (CI bắt được: 1 cặp (job, kênh) đăng 2 lần): CHỈ 1 bộ điều phối chạy một lúc — trước publish_job
+    # xong tự gọi _drain_publish_queue_async → có lúc 2 bộ điều phối song song, bộ thứ 2 cầm danh sách hàng đăng CŨ
+    # và chạy lại lượt vừa xong.
+    while not _stop_event.is_set():
+        if not _dispatch_lock.acquire(blocking=False):
+            return
+        try:
+            _dispatch(running={})
+        finally:
+            _dispatch_lock.release()
+        # bản ghi mới vào đúng lúc bộ điều phối kết thúc (lời gọi drain lúc đó bị khoá chặn) → chạy tiếp, không bỏ sót
+        if time.time() < _quota_until or not any(_own_record(it) for it in _read_publish_queue()):
+            return
+
+
+def _record_still_queued(item: dict) -> bool:
+    jid, acc = item.get("job_id"), item.get("account_id") or None
+    return any(it.get("job_id") == jid and (it.get("account_id") or None) == acc for it in _read_publish_queue())
+
+
+def _dispatch(running: dict) -> None:
+    global _quota_until
     while not _stop_event.is_set():
         for k, t in list(running.items()):
             if not t.is_alive():
@@ -1132,7 +1154,7 @@ def _drain_publish_queue_loop() -> None:
             k = _key(jid, item.get("account_id") or _default_v6_account())
             with _lock:
                 busy = k in _active_jobs
-            if k in running or busy:
+            if k in running or busy or not _record_still_queued(item):   # đọc lại hàng đăng NGAY trước khi chạy
                 continue
             t = threading.Thread(target=_drain_one, args=(item,), name=f"auto-publish-{jid}", daemon=True)
             running[k] = t
