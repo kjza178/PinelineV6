@@ -1,5 +1,12 @@
 # CHANGELOG — V6
 
+## 2026-12-01
+- **«Chưa có Hongguo 2 trên máy» dù đã cài ở chỗ khác**: thư mục engine Hongguo 2 trước cứng
+  `%LOCALAPPDATA%\HongguoWinUI\current\engine` (hoặc env `HG_ENGINE_DIR`). Nay: Cài đặt → Thư mục → «Engine Hongguo 2»
+  (khoá `HG2_ENGINE_DIR`) > env > tự dò (bản cài theo phiên bản, `%LOCALAPPDATA%\Programs`, `Program Files`). Ô cài đặt
+  báo «tự dò thấy …» / «chưa thấy». Thông báo lỗi chỉ rõ chỗ điền. `core/machine.hongguo_engine_dir`,
+  `agents/hongguo_rpc.engine_dir`. Docs SETUP_MAY_MOI mục Hongguo cập nhật (bỏ Hongguo 1 :8000). **Cần restart server.**
+
 ## 2026-11-29
 - **Soát lại sau sửa đợt 2–3** (4 subagent; `docs/fixes/2026-11-29-bughunt-dot3.md` mục «Soát lại»). **Cần restart server
   + sidecar.** Dừng rồi Chạy lại: lượt mới đợi lượt cũ thoát hẳn, không còn chạy chồng / mất Dừng; không xoá được job

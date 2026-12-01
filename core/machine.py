@@ -40,6 +40,8 @@ MACHINE_KEYS: dict[str, tuple[str, str]] = {
     "ALLOW_LAN_LLM": ("0", "1 = cho phép gọi LLM/Aurora ở địa chỉ LAN (192.168.x, 10.x, 172.16–31.x). Mặc định 0: bỏ qua, không làm dự phòng"),
     "MT_MODEL_DIR": (r"E:\models\mt", "Thư mục model MT zh→vi (HachimiMT ct2); MT_ZH_VI_LOCAL = trỏ thẳng 1 model"),
     "LIBRARY_DIR": (r"D:\Lib", "Thư viện phim tải về (Hongguo output / nguồn job)"),
+    "HG2_ENGINE_DIR": ("", "Thư mục engine của Hongguo 2 (có runtime\\bin\\java.exe và lib\\helper.jar). Trống = tự dò "
+                           "(%LOCALAPPDATA%\\HongguoWinUI\\current\\engine …)"),
     "YT_UPLOADER_DIR": (r"Z:\yt_uploader", "Thư mục tool yt_uploader (accounts, client_secret.json, queue_state.json)"),
     "LIB_SAMPLE_DIR": ("", "Thư mục mẫu cắt thử bản quyền (lib_check); trống = mặc định cũ ghi trong lib_check.py"),
     "VIENEU_PY": ("", "python.exe của venv VieNeu-TTS (install.py tự ghi)"),
@@ -288,7 +290,49 @@ def summary() -> dict:
 
 # ── Thư mục máy sửa được từ giao diện (Cài đặt → Thư mục, /api/v6/paths) ──
 # 2026-11-15: thay tab «Thư Viện & Ổ Đĩa» trong hộp «Cài Đặt Hệ Thống V4» của trang Phim cũ (hộp đó còn ghi đè khoá AI).
-PATH_KEYS = ("LIBRARY_DIR", "YT_UPLOADER_DIR", "LIB_SAMPLE_DIR")
+PATH_KEYS = ("LIBRARY_DIR", "HG2_ENGINE_DIR", "YT_UPLOADER_DIR", "LIB_SAMPLE_DIR")
+
+
+# ── Hongguo 2 (engine RPC) — 2026-12-01: trước cứng %LOCALAPPDATA%\HongguoWinUI\current\engine (hoặc env HG_ENGINE_DIR);
+# cài chỗ khác / bản cài theo phiên bản → «Chưa có Hongguo 2 trên máy» dù đã cài. Nay: khoá HG2_ENGINE_DIR (Cài đặt →
+# Thư mục) > env HG_ENGINE_DIR > tự dò các chỗ cài thường gặp.
+def hongguo_engine_ok(d: Path) -> bool:
+    try:
+        return (d / "runtime" / "bin" / "java.exe").is_file() and (d / "lib" / "helper.jar").is_file()
+    except OSError:
+        return False
+
+
+def hongguo_engine_candidates() -> list[Path]:
+    bases = [os.environ.get(k, "") for k in ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)")]
+    if os.environ.get("LOCALAPPDATA"):
+        bases.append(str(Path(os.environ["LOCALAPPDATA"]) / "Programs"))
+    out: list[Path] = []
+    for b in bases:
+        if not b:
+            continue
+        root = Path(b) / "HongguoWinUI"
+        out += [root / "current" / "engine", root / "engine"]
+        try:      # bản cài theo phiên bản (app-2.x.y\engine…) — mới nhất trước
+            subs = sorted((p for p in root.glob("*/engine") if p.is_dir()), key=lambda p: p.stat().st_mtime,
+                          reverse=True)
+        except OSError:
+            subs = []
+        out += [p for p in subs if p not in out]
+    return out
+
+
+def hongguo_engine_dir() -> Path:
+    """Thư mục engine Hongguo 2 dùng LÚC GỌI. Đặt tay (khoá / env) thì trả đúng chỗ đó, kể cả khi thiếu file (để báo
+    lỗi đúng đường người dùng đặt); không đặt → chỗ tự dò có engine, không có thì chỗ mặc định."""
+    v = setting("HG2_ENGINE_DIR", "") or os.environ.get("HG_ENGINE_DIR", "").strip()
+    if v:
+        return Path(v.strip('"'))
+    cands = hongguo_engine_candidates()
+    for d in cands:
+        if hongguo_engine_ok(d):
+            return d
+    return cands[0] if cands else Path(os.environ.get("LOCALAPPDATA", "")) / "HongguoWinUI" / "current" / "engine"
 
 
 def paths_snapshot() -> dict:
@@ -296,7 +340,11 @@ def paths_snapshot() -> dict:
     for k in PATH_KEYS:
         default, desc = MACHINE_KEYS[k]
         v = setting(k, default)
-        out[k] = {"value": v, "default": default, "desc": desc, "exists": bool(v) and Path(v).is_dir()}
+        exists = bool(v) and (hongguo_engine_ok(Path(v)) if k == "HG2_ENGINE_DIR" else Path(v).is_dir())
+        out[k] = {"value": v, "default": default, "desc": desc, "exists": exists}
+        if k == "HG2_ENGINE_DIR":
+            found = hongguo_engine_dir()
+            out[k]["found"] = str(found) if hongguo_engine_ok(found) else ""
     return out
 
 

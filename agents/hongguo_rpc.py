@@ -70,7 +70,14 @@ class HgRpcError(RuntimeError):
 
 
 def engine_dir() -> Path:
-    return Path(DEFAULT_ENGINE_DIR)
+    """2026-12-01: theo core.machine.hongguo_engine_dir (khoá HG2_ENGINE_DIR > env HG_ENGINE_DIR > tự dò), đọc lúc gọi.
+    Không import được core (chạy rời) → mặc định cũ."""
+    try:
+        from core import machine
+        return machine.hongguo_engine_dir()
+    except Exception as e:  # noqa: BLE001
+        print(f"[hongguo] dò thư mục engine lỗi: {e} → {DEFAULT_ENGINE_DIR}", flush=True)
+        return Path(DEFAULT_ENGINE_DIR)
 
 
 def helper_available(edir: Path | None = None) -> bool:

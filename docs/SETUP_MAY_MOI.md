@@ -51,8 +51,15 @@ Doctor liệt kê key nào đang dùng `chatgpt/...`.
 
 ## 4. Hongguo (tuỳ chọn — chỉ khi dùng tải Hongguo)
 
-Hongguo Downloader HTTP API: `HONGGUO_BASE_URL` (mặc định `http://127.0.0.1:8000`). Thư viện phim: `LIBRARY_DIR`
-(mặc định `D:\Lib`). Không mở Hongguo → mục tải Hongguo báo không kết nối; pipeline job thường vẫn chạy.
+V6 dùng **Hongguo 2** (app HongguoWinUI): Pineline tự chạy engine của nó (`runtime\bin\java.exe` + `lib\helper.jar`,
+JSON-RPC qua stdio) — không còn Hongguo 1 / Downloader HTTP :8000 (`HONGGUO_BASE_URL` bỏ từ 2026-11-15).
+1. Cài Hongguo 2 trên máy, mở 1 lần (đăng nhập / license ở Settings của Hongguo 2) để nó bung engine.
+2. Engine được tìm theo thứ tự: Cài đặt → Thư mục → «Engine Hongguo 2» (khoá `HG2_ENGINE_DIR`) > env `HG_ENGINE_DIR` >
+   tự dò `%LOCALAPPDATA%\HongguoWinUI\current\engine`, `…\HongguoWinUI\<phiên bản>\engine`, `%LOCALAPPDATA%\Programs\…`,
+   `Program Files\…`. Cài chỗ khác → điền thư mục chứa `runtime` và `lib`.
+3. `python scripts\check_env.py` dòng «Hongguo 2» phải OK.
+Thư viện phim: thư mục lưu của Hongguo 2 (tự đọc), không có thì `LIBRARY_DIR` (mặc định `D:\Lib`). Thiếu Hongguo 2 →
+mục tải / thư viện Hongguo báo «Chưa có Hongguo 2 trên máy»; job thường (link Bilibili/YouTube, file trên ổ) vẫn chạy.
 
 ## 5. Chép tay từ máy cũ (KHÔNG có trong git/zip)
 
@@ -92,7 +99,7 @@ mklink /J work E:\pineline_work
 | `CHATGPT_BASE_URL` | `http://127.0.0.1:3377/v1` | Proxy ChatGPT local (plan/review/agent dùng model chatgpt/...) |
 | `AURORA_FALLBACK_URLS` | (trống) | Aurora dự phòng (phân cách dấu phẩy). 'off' = không dùng |
 | `AGENT_BASE_URL` | `(trống)` | LLM cho agent chat/feeder; trống = LLM_BASE_URL |
-| `HONGGUO_BASE_URL` | `http://127.0.0.1:8000` | Hongguo Downloader HTTP API — chỉ cần khi dùng tải Hongguo |
+| `HG2_ENGINE_DIR` | (trống = tự dò) | Thư mục engine Hongguo 2 (có `runtime\bin\java.exe`, `lib\helper.jar`) |
 | `MT_MODEL_DIR` | `E:\models\mt` | Thư mục model MT zh→vi (HachimiMT ct2); MT_ZH_VI_LOCAL = trỏ thẳng 1 model |
 | `LIBRARY_DIR` | `D:\Lib` | Thư viện phim tải về (Hongguo output / nguồn job) |
 | `YT_UPLOADER_DIR` | `Z:\yt_uploader` | Thư mục tool yt_uploader (accounts, client_secret.json, queue_state.json) |

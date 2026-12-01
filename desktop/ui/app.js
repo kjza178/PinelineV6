@@ -1176,13 +1176,15 @@ function showPane(id) {
 }
 // ── Cài đặt → Thư mục (core/machine.PATH_KEYS, /api/v6/paths) ──
 const PATH_LABEL = { LIBRARY_DIR: ["Thư viện phim", "Nơi Hongguo 2 lưu phim tải về / phim nguồn trên ổ."],
+  HG2_ENGINE_DIR: ["Engine Hongguo 2", "Thư mục có runtime\\bin\\java.exe và lib\\helper.jar. Để trống = tự dò (%LOCALAPPDATA%\\HongguoWinUI\\current\\engine…)."],
   YT_UPLOADER_DIR: ["Công cụ đăng YouTube (yt_uploader)", "Thư mục có accounts, client_secret.json, queue_state.json."],
   LIB_SAMPLE_DIR: ["Mẫu cắt thử bản quyền", "Để trống = mặc định."] };
 async function paintPaths() {
   const d = await api("GET", "/api/v6/paths");
   const rows = Object.entries(d.paths).map(([k, p]) => {
     const [t, h] = PATH_LABEL[k] || [k, p.desc];
-    const warn = p.value && !p.exists ? `<span class="err small">Không thấy thư mục này trên máy</span>` : "";
+    const warn = p.value && !p.exists ? `<span class="err small">${k === "HG2_ENGINE_DIR" ? "Không thấy java.exe / helper.jar trong thư mục này" : "Không thấy thư mục này trên máy"}</span>`
+      : (k === "HG2_ENGINE_DIR" && !p.value) ? (p.found ? `<span class="mut small">Tự dò thấy: ${esc(p.found)}</span>` : `<span class="err small">Chưa thấy Hongguo 2 trên máy — cài rồi mở 1 lần, hoặc điền thư mục engine</span>`) : "";
     return `<div class="field"><div class="lbl"><b>${esc(t)}</b><span>${esc(h)}</span>${warn}</div><div class="ctl"><input name="${esc(k)}" value="${esc(p.value)}" placeholder="${esc(p.default)}" data-orig="${esc(p.value)}"></div></div>`;
   }).join("");
   $("#paths-body").innerHTML = `<div class="sec"><h3>Thư mục dùng chung</h3>${rows}</div>`
