@@ -91,3 +91,25 @@ def test_all_limited_reports_channel_limit(pool):
     calls.clear()
     r = tc.upload_test_sample("Phim", sample, title_vi="Phim", project_id="proj_2")
     assert not r["ok"] and r["channel_limit_reached"] and calls == []                       # hôm nay không thử nữa
+
+
+def test_forbidden_channel_skipped_to_next(pool, monkeypatch):
+    setup, calls, limited, sample = pool
+    setup({"proj_1": "UC_A", "proj_2": "UC_B", "proj_3": "UC_C"})
+    limited.add("proj_1")
+    orig = tc.get_available_service
+
+    def svc(project_id=None, force=False):
+        yt, pid = orig(project_id=project_id, force=force)
+        if pid == "proj_2":
+            class _R:
+                def next_chunk(self):
+                    calls.append("proj_2")
+                    raise RuntimeError('<HttpError 403 when requesting None returned "Access forbidden. The request may '
+                                       'not be properly authorized.". Details: "[{\'reason\': \'forbidden\'}]">')
+            yt.insert = lambda **_: _R()
+        return yt, pid
+
+    monkeypatch.setattr(tc, "get_available_service", svc)
+    r = tc.upload_test_sample("Phim", sample, title_vi="Phim", project_id="proj_1")
+    assert r["ok"] and r["project_id"] == "proj_3" and calls == ["proj_1", "proj_2", "proj_3"]

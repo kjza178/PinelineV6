@@ -930,6 +930,14 @@ def upload_test_sample(
                 mark_project_exhausted(proj_id, reason=kind)
                 tried.append({"project_id": proj_id, "channel": ch_name, "reason": kind})
                 continue
+            low = err_str.lower()
+            if "403" in low and ("forbidden" in low or "insufficientpermissions" in low or "insufficient" in low):
+                # 2026-12-01: tài khoản đăng nhập không có quyền đăng lên kênh (chưa có kênh YouTube / chọn nhầm tài khoản
+                # cá nhân thay vì kênh thương hiệu / bỏ tick quyền YouTube / kênh bị khoá) → thử kênh test kế tiếp.
+                print(f"[test_channel] {proj_id} («{ch_name}») bị YouTube từ chối đăng (403 forbidden) → thử kênh tiếp theo",
+                      flush=True)
+                tried.append({"project_id": proj_id, "channel": ch_name, "reason": "forbidden"})
+                continue
             return {"ok": False, "error": f"Loi upload ({proj_id}): {e}", "tried": tried}
 
     upload_hits = [t for t in tried if t.get("reason") == "upload_limit"]
@@ -955,8 +963,11 @@ def upload_test_sample(
         return {"ok": False, "tried": tried,
                 "error": "Không có kênh test nào dùng được (chưa bật YouTube Data API v3 / chưa đăng nhập)."}
     if not upload_hits and not api_hits:
+        why = {"forbidden": "YouTube từ chối quyền đăng (403) — tài khoản chưa có kênh YouTube, chọn nhầm tài khoản khi "
+                            "đăng nhập, hoặc bỏ tick quyền YouTube: bấm «Đăng nhập» lại kênh này",
+               "auth": "đăng nhập hỏng / hết hạn — bấm «Đăng nhập» lại", "api_disabled": "chưa bật YouTube Data API v3"}
         return {"ok": False, "tried": tried, "error": "Không kênh test nào đăng được: " +
-                "; ".join(f"{t.get('channel')}: {t.get('reason')}" for t in tried)}
+                "; ".join(f"{t.get('channel')}: {why.get(t.get('reason'), t.get('reason'))}" for t in tried)}
     return {
         "ok": False,
         "channel_limit_reached": bool(upload_hits),

@@ -7,6 +7,8 @@
   kế tiếp; kênh đã hết lượt bị bỏ qua tới hết ngày (giờ Pacific), kể cả project khác đăng nhập CÙNG kênh YouTube
   (giới hạn tính theo kênh). Hết sạch kênh → báo «thêm kênh khác hoặc chờ sang ngày», lượt hàng loạt mới dừng.
   (`test_channel._upload_order`, `_mark_upload_limit`; tests/test_tc_upload_limit_failover.py). **Restart server + Ctrl+F5.**
+  Kênh bị YouTube từ chối đăng (HttpError 403 «Access forbidden»: tài khoản chưa có kênh / chọn nhầm tài khoản khi đăng
+  nhập / bỏ tick quyền YouTube) cũng chuyển sang kênh kế tiếp; hết kênh thì báo lý do tiếng Việt từng kênh.
 - **Test bản quyền: nhiều phim «Đang test…» mà kênh test chỉ có vài video**: test lẻ ghi «đang test» TRƯỚC khi đăng → đăng
   hỏng / server restart giữa chừng thì kẹt mãi (recheck chỉ xử lý phim đã có video test). Nay: luồng kiểm lại nền gỡ phim
   «đang test» chưa có video quá 20 phút về «Chưa test» kèm lý do (`test_channel.heal_stuck_testing`,
