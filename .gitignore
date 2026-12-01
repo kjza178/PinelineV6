@@ -64,3 +64,9 @@ data/samples/
 data/auto_publish_config.json
 data/yt_resume/
 data/.global_publish*
+
+# 2026-12-01: file khoá lúc chạy + file nén lỡ để trong thư mục repo (không bao giờ commit)
+pineline.config.json.lock
+.sidecar_*.lock
+*.rar
+*.7z
