@@ -425,6 +425,7 @@ def list_projects() -> list[dict[str, Any]]:
             "api_enabled": api_enabled,
             "enable_url": enable_url,
             "channel_title": ch_title,
+            "channel_id": h.get("channel_id") or "",
             "email": ch_email,
         })
     return out
@@ -812,19 +813,45 @@ def get_youtube_service():
 
 # ─── Upload, Check Content ID & Tự động xoá ──────────────────────────────
 
+def _upload_order(preferred: str | None, skip: set[str]) -> list[dict[str, Any]]:
+    """2026-12-01: thứ tự kênh test để đăng. Kênh chọn trên UI (preferred) đứng đầu nhưng KHÔNG độc quyền: kênh đã dính
+    uploadLimitExceeded hôm nay (cờ upload_limit, kể cả kênh khác dùng chung channel_id) bị bỏ qua → đăng sang kênh tiếp
+    theo. Kênh còn cờ hết quota API xếp cuối (cờ có thể cũ). `skip` = project đã thử trong lượt này."""
+    projs = [p for p in list_projects() if p.get("connected") and p.get("api_enabled", True) and p["id"] not in skip]
+    limited = [p for p in list_projects() if p.get("exhausted_today") and p.get("exhausted_reason") == "upload_limit"]
+    limited_ids = {p["id"] for p in limited}
+    limited_ch = {p.get("channel_id") for p in limited if p.get("channel_id")}
+    ok = [p for p in projs if p["id"] not in limited_ids and not (p.get("channel_id") and p["channel_id"] in limited_ch)]
+    fresh = [p for p in ok if not p.get("exhausted_today")]
+    stale = [p for p in ok if p.get("exhausted_today")]
+    order = fresh + stale
+    order.sort(key=lambda p: 0 if preferred and p["id"] == preferred else 1)   # sort ổn định: preferred lên đầu
+    return order
+
+
+def _mark_upload_limit(proj_id: str) -> list[str]:
+    """Giới hạn upload là theo KÊNH YouTube → gắn cờ mọi project đăng nhập cùng kênh đó. Trả các project đã gắn."""
+    projs = list_projects()
+    me = next((p for p in projs if p["id"] == proj_id), {})
+    cid = me.get("channel_id") or ""
+    ids = [proj_id] + [p["id"] for p in projs if cid and p["id"] != proj_id and p.get("channel_id") == cid]
+    for pid in ids:
+        mark_project_exhausted(pid, reason="upload_limit")
+    return ids
+
+
 def upload_test_sample(
     name: str,
     sample_path: str,
     title_vi: str = "",
     project_id: str | None = None,
 ) -> dict[str, Any]:
-    """Upload clip mẫu 90s Unlisted. Có project_id → chỉ dùng account đó (không xoay vòng đốt cờ các acc khác)."""
+    """Upload clip mẫu 90s Unlisted. project_id = kênh ưu tiên (chọn trên UI): thử trước; kênh đó dính uploadLimitExceeded
+    / hết quota → chuyển sang kênh test kế tiếp (2026-12-01; trước: chỉ 1 kênh, thử lại kênh hết lượt mãi)."""
     p = Path(sample_path)
     if not p.is_file():
         return {"ok": False, "error": f"Không tìm thấy file mẫu: {sample_path}"}
 
-    exclusive = bool(project_id)
-    max_attempts = 1 if exclusive else 5
     if not title_vi:
         title_vi = _safe_resolve_title_vi(name)
 
@@ -844,11 +871,22 @@ def upload_test_sample(
     }
 
     tried: list[dict[str, str]] = []
-    for _ in range(max_attempts):
+    if not any(p.get("connected") for p in list_projects()):
+        return {"ok": False, "error": "Chưa đăng nhập kênh test YouTube — nút «Kênh test» → «Đăng nhập».", "tried": tried}
+    for _ in range(20):
+        order = _upload_order(project_id, {t["project_id"] for t in tried})
+        if not order:
+            break
+        proj_id = order[0]["id"]
+        if project_id and proj_id != project_id:
+            print(f"[upload-limit] kênh ưu tiên {project_id} không đăng được hôm nay → dùng {proj_id}", flush=True)
         try:
-            yt, proj_id = get_available_service(project_id=project_id, force=exclusive)
+            yt, proj_id = get_available_service(project_id=proj_id, force=True)
         except RuntimeError as e:
-            return {"ok": False, "error": str(e), "tried": tried}
+            print(f"[test_channel] bỏ qua {proj_id}: {e}", flush=True)
+            tried.append({"project_id": proj_id, "channel": order[0].get("channel_title") or order[0].get("name") or proj_id,
+                          "reason": "auth"})
+            continue
 
         try:
             media = MediaFileUpload(str(p), chunksize=256 * 1024 * 1024, resumable=True)
@@ -862,7 +900,8 @@ def upload_test_sample(
                 return {"ok": False, "error": "Upload không trả về video_id", "tried": tried}
 
             yt_url = f"https://youtu.be/{video_id}"
-            return {"ok": True, "video_id": video_id, "yt_url": yt_url, "title": title, "project_id": proj_id}
+            return {"ok": True, "video_id": video_id, "yt_url": yt_url, "title": title, "project_id": proj_id,
+                    "tried": tried}
 
         except Exception as e:
             err_str = str(e)
@@ -876,8 +915,9 @@ def upload_test_sample(
             except Exception:
                 ch_name = proj_id
             if kind == "upload_limit":
-                print(f"[upload-limit] Kenh cua Project {proj_id} da cham gioi han upload trong ngay (uploadLimitExceeded)! Dang chuyen sang Project tiep theo...", flush=True)
-                mark_project_exhausted(proj_id, reason="upload_limit")
+                same = _mark_upload_limit(proj_id)
+                print(f"[upload-limit] kênh «{ch_name}» ({', '.join(same)}) hết lượt đăng hôm nay (uploadLimitExceeded) "
+                      f"→ bỏ qua tới hết ngày, chuyển sang kênh test tiếp theo", flush=True)
                 tried.append({"project_id": proj_id, "channel": ch_name, "reason": "upload_limit"})
                 continue
             if "accessnotconfigured" in err_str.lower() or "has not been used in project" in err_str.lower():
@@ -903,9 +943,20 @@ def upload_test_sample(
             "tried": tried,
             "error": (
                 f"YouTube uploadLimitExceeded — giới hạn SỐ VIDEO/ngày của kênh "
-                f"(không phải hạn mức API GCP). Đã thử: {names}."
+                f"(không phải hạn mức API GCP). Đã thử: {names}. Thêm kênh test khác (nút «Kênh test» → «Thêm kênh») "
+                f"hoặc chờ sang ngày (giờ Pacific)."
             ),
         }
+    if not tried:
+        if any(p.get("exhausted_reason") == "upload_limit" for p in list_projects() if p.get("exhausted_today")):
+            return {"ok": False, "channel_limit_reached": True, "limit_kind": "upload_limit", "tried": tried,
+                    "error": "Mọi kênh test đã hết lượt đăng hôm nay (uploadLimitExceeded) — thêm kênh khác "
+                             "(nút «Kênh test» → «Thêm kênh») hoặc chờ sang ngày (giờ Pacific)."}
+        return {"ok": False, "tried": tried,
+                "error": "Không có kênh test nào dùng được (chưa bật YouTube Data API v3 / chưa đăng nhập)."}
+    if not upload_hits and not api_hits:
+        return {"ok": False, "tried": tried, "error": "Không kênh test nào đăng được: " +
+                "; ".join(f"{t.get('channel')}: {t.get('reason')}" for t in tried)}
     return {
         "ok": False,
         "channel_limit_reached": bool(upload_hits),

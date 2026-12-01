@@ -1,6 +1,12 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **Test bản quyền: kênh test hết lượt đăng (uploadLimitExceeded) → tự chuyển kênh khác**: trước, chọn «Kênh dùng để
+  test» = đăng ĐỘC QUYỀN vào kênh đó (1 lần thử) và mỗi lần còn xoá cờ hết lượt → log lặp «proj_1 … uploadLimitExceeded»,
+  không bao giờ sang kênh 2. Nay kênh chọn chỉ là kênh ưu tiên: dính uploadLimitExceeded / hết quota → đăng sang kênh test
+  kế tiếp; kênh đã hết lượt bị bỏ qua tới hết ngày (giờ Pacific), kể cả project khác đăng nhập CÙNG kênh YouTube
+  (giới hạn tính theo kênh). Hết sạch kênh → báo «thêm kênh khác hoặc chờ sang ngày», lượt hàng loạt mới dừng.
+  (`test_channel._upload_order`, `_mark_upload_limit`; tests/test_tc_upload_limit_failover.py). **Restart server + Ctrl+F5.**
 - **Test bản quyền: nhiều phim «Đang test…» mà kênh test chỉ có vài video**: test lẻ ghi «đang test» TRƯỚC khi đăng → đăng
   hỏng / server restart giữa chừng thì kẹt mãi (recheck chỉ xử lý phim đã có video test). Nay: luồng kiểm lại nền gỡ phim
   «đang test» chưa có video quá 20 phút về «Chưa test» kèm lý do (`test_channel.heal_stuck_testing`,

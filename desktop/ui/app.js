@@ -2307,7 +2307,7 @@ async function testLoadAccounts() {
   if (!projs.some((p) => p.id === pref)) pref = projs.some((p) => p.id === testCh.last_connected_project) ? testCh.last_connected_project : projs[0].id;
   box.innerHTML = `<label class="inline">Kênh dùng để test <select id="test-proj">${projs.map((p) => `<option value="${esc(p.id)}"${p.id === pref ? " selected" : ""}>${esc(`${p.name || p.id} — ${p.channel_title || p.email || p.id}${p.exhausted_today ? " · hết lượt hôm nay" : ""}`)}</option>`).join("")}</select></label>`
     + (testCh.channel_limit_reached ? '<p class="err small">Kênh test đã chạm giới hạn upload hôm nay.</p>' : "")
-    + `<p class="mut small">Hôm nay đã test ${testCh.today_uploads || 0} video.</p>`
+    + `<p class="mut small">Hôm nay đã test ${testCh.today_uploads || 0} video.${projs.length > 1 ? " Kênh đã chọn hết lượt đăng trong ngày → tự đăng sang kênh test còn lại." : ""}</p>`
     + `<details class="more"><summary>Tài khoản test (${projs.length}/${all.length} đã đăng nhập)</summary><div class="inner"><div class="uses">${all.map(loginRow).join("")}</div>${hint}`
     + `<details class="more"><summary>Thêm tài khoản</summary><div class="inner">${testAddForm()}</div></details></div></details>`;
   $("#test-run").disabled = false;
