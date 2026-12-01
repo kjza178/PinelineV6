@@ -720,14 +720,18 @@ def rank(*, chart: str | None = None, board: str | None = None,
 
 # Port V2 2026-12-01 — Engine 3.x (HongguoWinUI ≥ 2.0.17): feed.page NPE («Could not load catalog feed: Object reference
 # not set…») → Browse bằng discover.channel (cursor) + feed.panel (facets). Bộ lọc thể loại cũ → id kênh mới.
-_FEED_DISCOVER_V = 2
+_FEED_DISCOVER_V = 4          # port V2 94d099b: Browse mặc định channel=live (~20 thẻ / lần) thay recommend
 _ENGINE_SPAWN_V = 1          # hot-reload marker: biết chạy hongguo-engine.exe (Engine 3.x)
 _GENRE_TO_CHANNEL = {
     "short_play": "live", "live": "live", "live_action": "live",
     "comic_series": "motion", "motion": "motion", "comic": "motion",
     "ai_series": "find", "ai": "find", "find": "find",
     "recommend": "recommend",
+    "home_live": "home_live",
+    "home_motion": "home_motion",
 }
+# recommend chỉ ~3–6 thẻ / RPC → gom 24 thẻ ~12 s; live / motion ~20 thẻ / RPC → ~2 s.
+_DEFAULT_DISCOVER_CHANNEL = "live"
 
 
 def _feed_clean_select(select: dict | None) -> dict[str, list[str]]:
@@ -749,7 +753,7 @@ def _discover_channel_from_select(clean: dict[str, list[str]]) -> str:
         ch = _GENRE_TO_CHANNEL.get(str(g).strip().lower())
         if ch:
             return ch
-    return "recommend"
+    return _DEFAULT_DISCOVER_CHANNEL
 
 
 def _feed_panel_rows() -> list[dict]:
@@ -1675,6 +1679,29 @@ def series_qualities(series_id: str) -> dict:
         "fallback": True,
     }
 
+
+
+def series_related(series_id: str, limit: int = 24) -> dict:
+    """Port V2: WinUI «More like this» — Engine 3.x series.related."""
+    sid = str(series_id or "").strip()
+    if not sid:
+        raise HgRpcError("thiếu series id")
+    lim = max(1, min(48, int(limit or 24)))
+    raw = call("series.related", {"id": sid, "limit": lim}, timeout=20) or {}
+    cards = raw.get("cards") or raw.get("results") or raw.get("items") or []
+    results = []
+    for c in cards:
+        if not isinstance(c, dict):
+            continue
+        try:
+            results.append(_card_to_result(c))
+        except Exception as e:  # noqa: BLE001
+            print(f"[hongguo] series.related: thẻ lạ ({e}) — dùng trường cơ bản", flush=True)
+            sid2 = str(c.get("id") or c.get("series_id") or "")
+            if sid2:
+                results.append({"series_id": sid2, "title": c.get("title") or "", "cover": c.get("cover") or "",
+                                "episode_cnt": c.get("episode_cnt") or c.get("episodes"), "score": c.get("score")})
+    return {"series_id": sid, "results": results[:lim], "n": len(results[:lim]), "backend": "rpc"}
 
 
 def settings_get() -> dict:

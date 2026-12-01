@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import types
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -53,7 +54,7 @@ def _rpc_mod():
         need = (
             ("limit" not in sig)
             or (not getattr(rpc, "_FEED_SELECT_AS_LIST", False))
-            or (int(getattr(rpc, "_FEED_DISCOVER_V", 0) or 0) < 2)  # Engine 3.x discover.channel Browse (port V2)
+            or (int(getattr(rpc, "_FEED_DISCOVER_V", 0) or 0) < 4)  # Engine 3.x; đủ kênh app + Catalog (port V2)
             or (int(getattr(rpc, "_ENGINE_SPAWN_V", 0) or 0) < 1)   # Engine 3.x hongguo-engine.exe
             or (int(getattr(rpc, "_PLAYBACK_PREPARE_V", 0) or 0) < 3)
             or (not getattr(rpc, "_SERIES_QUALITIES_FALLBACK", False))
@@ -628,6 +629,34 @@ def series_qualities(series_id: str, base: str = DEFAULT_BASE) -> dict:
     return {"series_id": sid, "qualities": list(_DEFAULT_QUALITIES), "backend": "rpc", "fallback": True}
 
 
+
+def series_related(series_id: str, base: str = DEFAULT_BASE, limit: int = 24) -> dict:
+    """WinUI «More like this»."""
+    sid = str(series_id or "").strip()
+    if not sid:
+        raise RuntimeError("thiếu series_id")
+    rpc = _rpc_mod()
+    try:
+        if hasattr(rpc, "series_related"):
+            return rpc.series_related(sid, limit=limit)
+        raw = rpc.call("series.related", {"id": sid, "limit": int(limit or 24)}, timeout=20) or {}
+        cards = raw.get("cards") or raw.get("results") or raw.get("items") or []
+        results = []
+        for c in cards:
+            if not isinstance(c, dict):
+                continue
+            results.append({
+                "series_id": str(c.get("id") or c.get("series_id") or ""),
+                "title": c.get("title") or "",
+                "cover": c.get("cover") or "",
+                "episode_cnt": c.get("episode_cnt") or c.get("episodes"),
+                "score": c.get("score"),
+            })
+        return {"series_id": sid, "results": [r for r in results if r.get("series_id")], "backend": "rpc"}
+    except Exception as e:  # noqa: BLE001
+        print(f"[hongguo] series_related {sid}: {e}", flush=True)
+        return {"series_id": sid, "results": [], "backend": "rpc", "error": str(e)[:200]}
+
 def _normalize_episode_cnt(v) -> int | None:
     """RPC 2.x đôi khi trả episodes=list[{number,durationSec}] — UI cũ cần int."""
     if v is None:
@@ -1150,7 +1179,9 @@ _FEED_EMPTY_EN = {
     "category_dim_epoch": "Any background",
     "sort": "Recommended",
     "gender": "Everyone",
+    "creation_status": "Any status",
     "online_time": "Any time",
+    "category_dim_art_style": "Any style",
 }
 _FEED_ROW_ORDER = (
     "genre",
@@ -1159,13 +1190,22 @@ _FEED_ROW_ORDER = (
     "category_dim_epoch",
     "sort",
     "gender",
+    "creation_status",
     "online_time",
 )
 
 
+_FEED_LABELS_MTIME: float | None = None
+
+
 def _feed_labels() -> dict[str, Any]:
-    global _FEED_LABELS_CACHE
-    if _FEED_LABELS_CACHE is not None:
+    global _FEED_LABELS_CACHE, _FEED_LABELS_MTIME
+    mtime = None
+    try:
+        mtime = _FEED_LABELS_PATH.stat().st_mtime
+    except OSError:
+        mtime = None
+    if _FEED_LABELS_CACHE is not None and mtime is not None and mtime == _FEED_LABELS_MTIME:
         return _FEED_LABELS_CACHE
     data: dict[str, Any] = {"pairs": {}, "empty": dict(_FEED_EMPTY_EN)}
     try:
@@ -1179,7 +1219,11 @@ def _feed_labels() -> dict[str, Any]:
         pass
     # hard fallbacks missing from auto-extract
     data["pairs"].setdefault("AI剧", "AI drama")
+    data["pairs"].setdefault("已完结", "Completed")
+    data["pairs"].setdefault("连载中", "Ongoing")
+    data["empty"] = {**_FEED_EMPTY_EN, **(data.get("empty") or {})}
     _FEED_LABELS_CACHE = data
+    _FEED_LABELS_MTIME = mtime
     return data
 
 
@@ -1273,6 +1317,13 @@ def feed_browse(
     facets = _localize_feed_rows(rows) if rows else []
     # nếu RPC không trả rows (panel=false) — giữ facets rỗng; UI dùng cache
     sliced = results          # fix 2026-11-15: không cắt — nextOffset của engine đã nằm sau mọi thẻ đã gom
+    for r in sliced:                # port V2: nhãn tag tiếng Anh trên thẻ phim
+        if not isinstance(r, dict):
+            continue
+        tags = r.get("tags") or []
+        zh = str(tags[0]).strip() if tags else ""
+        if zh:
+            r["tag_en"] = _feed_item_en(zh) or zh
     if next_off is None:
         next_off = off + len(sliced)
     return {
@@ -1308,16 +1359,40 @@ def _filter_by_status(results: list[dict], status: str) -> list[dict]:
     return out
 
 
-# WinUI Ranking chart tabs (short label + subtitle)
+# WinUI Ranking chart tabs (short label + subtitle) — nhóm Featured/Live/Comic/AI/…
 _RANK_CHART_EN: dict[str, tuple[str, str]] = {
-    "ranklist_hot_sc": ("Recommended", "Ranked by views, interaction and your interests"),
+    "ranklist_hot_sc": ("Top", "Ranked by views, interaction and your interests"),
     "ranklist_hot_play_sc": ("Trending", "Most played right now"),
     "ranklist_prestige": ("Top rated", "Highest viewer ratings"),
-    "comic_series_rank": ("Comic", "Top comic dramas"),
+    "ranklist_subscribe": ("Most anticipated", "Most reserved upcoming dramas"),
     "ranklist_new_rank_sc": ("New", "Best new releases"),
+    "ranklist_hot_search_sc": ("Hot search", "Most searched this week"),
+    "ranklist_chase_update": ("Updating", "Most chased updates"),
     "ranklist_must_watch": ("Must-watch", "Must-watch picks"),
     "ranklist_followed": ("Most saved", "Saved by the most viewers"),
-    "ranklist_hot_search_sc": ("Hot search", "Most searched this week"),
+    "comic_series_rank": ("Top", "Best comic dramas"),
+    "comic_series_hot_play": ("Trending", "Most played comic dramas"),
+    "comic_series_new_rank": ("New", "Best new comic dramas"),
+    "comic_series_subscribe": ("Most anticipated", "Most reserved comic dramas"),
+    "comic_series_hot_search": ("Hot search", "Most searched comic dramas"),
+    "human_hot_sc": ("Top", "Best live-action dramas"),
+    "human_hot_play": ("Trending", "Most played live-action dramas"),
+    "human_new_rank": ("New", "Best new live-action dramas"),
+    "human_subscribe": ("Most anticipated", "Most reserved live-action dramas"),
+    "human_hot_search": ("Hot search", "Most searched live-action dramas"),
+    "human_must_watch": ("Must-watch", "Must-watch live-action"),
+    "human_followed": ("Most saved", "Most saved live-action"),
+    "ai_playlet_hot_sc": ("Top", "Best AI dramas"),
+    "ai_playlet_hot_play": ("Trending", "Most played AI dramas"),
+    "ai_playlet_new_rank": ("New", "Best new AI dramas"),
+    "ai_playlet_subscribe": ("Most anticipated", "Most reserved AI dramas"),
+    "ai_playlet_hot_search": ("Hot search", "Most searched AI dramas"),
+    "ai_playlet_must_watch": ("Must-watch", "Must-watch AI dramas"),
+    "ai_playlet_followed": ("Most saved", "Most saved AI dramas"),
+    "series_album_hot_sc": ("Top", "Top collections"),
+    "series_album_new_rank": ("New", "New collections"),
+    "ranklist_celebrity": ("Actors", "Popular actors"),
+    "character": ("Characters", "Popular characters"),
 }
 _RANK_CHART_ALIAS: dict[str, str] = {
     "recommend": "ranklist_hot_sc",
@@ -1871,25 +1946,125 @@ def fetch_poster(name: str, base: str = DEFAULT_BASE) -> tuple[bytes, str]:
     raise FileNotFoundError("không có poster")
 
 
-_IMG_CACHE: dict[str, tuple[float, bytes, str]] = {}
-_IMG_CACHE_TTL = 3600.0  # 1 giờ
+# Cache ảnh sống qua importlib.reload(hongguo_bridge) — trước đây mỗi /api/hg/img reload module
+# → _IMG_CACHE mất → tải lại cover liên tục. Giữ dict trên sys.modules sentinel.
+_IMG_CACHE_TTL = 7 * 86400.0  # 7 ngày (CDN cover ít đổi; URL ký thì đã chuẩn hoá bỏ chữ ký)
+_IMG_CACHE_MEM_MAX = 800
+_IMG_DROP_QS = frozenset({
+    "x-expires", "x-signature", "x-signature-version", "x-signature-algorithm",
+})
+
+
+def _img_cache_bucket() -> dict:
+    """dict bền theo tiến trình: {key: (mtime, bytes, ctype)}."""
+    import sys
+    name = "_pineline_hg_img_cache_v1"
+    bag = sys.modules.get(name)
+    if bag is None:
+        bag = types.ModuleType(name)
+        bag.data = {}  # type: ignore[attr-defined]
+        sys.modules[name] = bag
+    data = getattr(bag, "data", None)
+    if not isinstance(data, dict):
+        bag.data = {}  # type: ignore[attr-defined]
+    return bag.data  # type: ignore[return-value]
+
+
+def _img_cache_key(url: str) -> str:
+    """Bỏ query ký thời hạn (x-expires / x-signature…) — cùng poster, mỗi lần feed URL khác → miss cache."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    u = (url or "").strip()
+    if not u:
+        return ""
+    try:
+        p = urlsplit(u)
+    except ValueError:
+        return u
+    if not p.scheme or not p.netloc:
+        return u
+    kept = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)
+            if k.lower() not in _IMG_DROP_QS]
+    # CDN Hongguo: path là định danh ảnh; query còn lại (lk3s…) giữ nếu có
+    return urlunsplit((p.scheme.lower(), p.netloc.lower(), p.path, urlencode(kept), ""))
+
+
+def _img_disk_dir() -> Path:
+    root = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("TEMP") or ".") / "Pineline" / "hg_img_cache"
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"[hongguo] tạo hg_img_cache lỗi: {e}", flush=True)
+    return root
+
+
+def _img_disk_paths(key: str) -> tuple[Path, Path]:
+    import hashlib
+    h = hashlib.sha1(key.encode("utf-8", errors="replace")).hexdigest()
+    d = _img_disk_dir() / h[:2]
+    return d / h, d / f"{h}.json"
+
+
+def _img_disk_get(key: str) -> tuple[bytes, str] | None:
+    blob, meta = _img_disk_paths(key)
+    if not blob.is_file() or not meta.is_file():
+        return None
+    try:
+        info = json.loads(meta.read_text(encoding="utf-8"))
+        age = time.time() - float(info.get("at") or 0)
+        if age > _IMG_CACHE_TTL:
+            return None
+        data = blob.read_bytes()
+        if not data:
+            return None
+        return data, str(info.get("ctype") or "image/jpeg")
+    except Exception as e:  # noqa: BLE001
+        print(f"[hongguo] đọc disk img cache lỗi: {e}", flush=True)
+        return None
+
+
+def _img_disk_put(key: str, data: bytes, ctype: str) -> None:
+    blob, meta = _img_disk_paths(key)
+    try:
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        tmp = blob.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(blob)
+        meta.write_text(json.dumps({"at": time.time(), "ctype": ctype, "n": len(data)}, ensure_ascii=False),
+                        encoding="utf-8")
+    except OSError as e:
+        print(f"[hongguo] ghi disk img cache lỗi: {e}", flush=True)
+
+
+# alias cũ (test / debug) — trỏ vào bucket bền
+_IMG_CACHE = _img_cache_bucket()
 
 
 def fetch_img_proxy(url: str, base: str = DEFAULT_BASE) -> tuple[bytes, str]:
-    """Proxy ảnh cover: Hongguo 2 ``covers.get`` → file local; fallback fetch trực tiếp."""
+    """Proxy ảnh cover: RAM (sống qua reload) → đĩa LOCALAPPDATA\\Pineline\\hg_img_cache
+    → Hongguo ``covers.get`` → fetch HTTP. Key bỏ chữ ký CDN hết hạn."""
     url = (url or "").strip()
     if not url:
         raise RuntimeError("thiếu url")
-
+    key = _img_cache_key(url) or url
     now = time.time()
-    cached = _IMG_CACHE.get(url)
+    bag = _img_cache_bucket()
+    cached = bag.get(key)
     if cached and (now - cached[0] < _IMG_CACHE_TTL):
         return cached[1], cached[2]
+    disk = _img_disk_get(key)
+    if disk:
+        data, ctype = disk
+        bag[key] = (now, data, ctype)
+        return data, ctype
 
     def _store(data: bytes, ctype: str) -> tuple[bytes, str]:
-        if len(_IMG_CACHE) > 500:
-            _IMG_CACHE.clear()
-        _IMG_CACHE[url] = (now, data, ctype)
+        if len(bag) > _IMG_CACHE_MEM_MAX:
+            # xoá ~1/3 mục cũ nhất
+            oldest = sorted(bag.items(), key=lambda kv: kv[1][0])[: max(1, len(bag) // 3)]
+            for k, _ in oldest:
+                bag.pop(k, None)
+        bag[key] = (now, data, ctype)
+        _img_disk_put(key, data, ctype)
         return data, ctype
 
     is_hg_cdn = any(h in url.lower() for h in ("byteimg.com", "novel-pic", "fqnovel", "pstatp.com", "heic"))
@@ -1908,8 +2083,8 @@ def fetch_img_proxy(url: str, base: str = DEFAULT_BASE) -> tuple[bytes, str]:
                 }.get(suf, "image/jpeg")
                 if data:
                     return _store(data, ctype)
-        except Exception:
-            pass
+        except Exception as e:  # noqa: BLE001
+            print(f"[hongguo] covers.get lỗi: {e}", flush=True)
 
     # Ảnh ngoài (Baidu, Duanjubaike...) hoặc fallback: fetch trực tiếp
     headers = {

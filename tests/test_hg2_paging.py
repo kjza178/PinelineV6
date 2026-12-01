@@ -71,3 +71,52 @@ def test_engine3_feed_page_npe_falls_back_to_discover_channel(monkeypatch):
     assert d["source"] == "discover.channel" and d["channel"] == "motion"
     assert len(d["results"]) == 24 and len(d["rows"]) == 8 and d["sessionId"] == "c2"
     assert [p.get("cursor") for m, p in seen if m == "discover.channel"] == [None, "c1"]
+
+
+# ── Port V2 94d099b (2026-12-01): Browse kênh live mặc định, More like this, cache ảnh bền ──
+def test_discover_default_channel_live_and_related(monkeypatch):
+    seen = []
+
+    def call(method, params, timeout=None):
+        seen.append((method, dict(params)))
+        if method == "feed.page":
+            raise rpc.HgRpcError("Could not load catalog feed: Object reference not set")
+        if method == "discover.channel":
+            return {"cards": _cards(0, 20), "nextCursor": "", "hasMore": False}
+        if method == "series.related":
+            return {"cards": _cards(100, 105)}
+        return {}
+    monkeypatch.setattr(rpc, "call", call)
+    monkeypatch.setattr(rpc, "_card_to_result", lambda c: {"series_id": c["id"]})
+    d = rpc.feed(offset=0, limit=24)
+    assert d["channel"] == "live" and len(d["results"]) == 20            # trước: recommend (~3–6 thẻ / lần)
+    r = rpc.series_related("s1", limit=3)
+    assert [x["series_id"] for x in r["results"]] == ["100", "101", "102"]
+    assert ("series.related", {"id": "s1", "limit": 3}) in seen
+
+
+def test_img_cache_key_drops_signature_and_persists(tmp_path, monkeypatch):
+    import agents.hongguo_bridge as hg
+    a = "https://p3-novel.byteimg.com/x/abc.heic?x-expires=1&x-signature=AAA&lk3s=9"
+    b = "https://p3-novel.byteimg.com/x/abc.heic?x-expires=2&x-signature=BBB&lk3s=9"
+    assert hg._img_cache_key(a) == hg._img_cache_key(b)                  # cùng bìa, chữ ký khác → cùng khoá
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    key = hg._img_cache_key(a)
+    hg._img_disk_put(key, b"img", "image/jpeg")
+    assert hg._img_disk_get(key) == (b"img", "image/jpeg")
+    hg._img_cache_bucket().pop(key, None)
+    assert hg.fetch_img_proxy(b) == (b"img", "image/jpeg")               # lấy từ đĩa, không gọi mạng / engine
+
+
+def test_related_route(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import agents.hongguo_bridge as hg
+    import server  # noqa: F401 — routes_hg import vòng với server: phải nạp server trước
+    from http_routes import routes_hg
+    monkeypatch.setattr(hg, "series_related", lambda sid, base=None, limit=24: {"series_id": sid, "results": [], "n": 0})
+    app = FastAPI()
+    app.include_router(routes_hg.router)
+    r = TestClient(app).get("/api/hg/series/s9/related?limit=5")
+    assert r.status_code == 200 and r.json()["series_id"] == "s9"

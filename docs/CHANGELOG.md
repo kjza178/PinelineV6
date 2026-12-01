@@ -1,6 +1,16 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **Port V2 `94d099b` — Hongguo 2 (Engine 3.x)**. **Cần restart server + F5 `/hongguo2`.**
+  - Browse mặc định kênh `live` (~20 phim / lần gọi, ~2 s) thay `recommend` (3–6 phim / lần, ~12 s cho 24 phim); thêm
+    kênh `home_live` / `home_motion`.
+  - «More like this»: `series.related` → `/api/hg/series/{id}/related` (`/api/hg2/…` qua alias).
+  - Bộ lọc mới (trạng thái: hoàn tất / đang ra; phong cách vẽ: 2D / 3D…), nhãn tag tiếng Anh trên thẻ phim (`tag_en`),
+    nhiều tab Ranking (Live / Comic / AI / Collections / Actors…); `hongguo_feed_labels.json` thêm nhãn.
+  - Cache ảnh bìa: giữ qua nạp lại module, lưu đĩa `%LOCALAPPDATA%\Pineline\hg_img_cache` 7 ngày, khoá bỏ chữ ký CDN
+    hết hạn; route ảnh / poster bỏ `importlib.reload` (reload mỗi ảnh làm mất cache → tải lại bìa liên tục).
+  - `hongguo2.html` (gốc + `static/ui`): ghép 3 chiều với bản V2 — giữ sửa riêng V6, thêm thanh tiến độ gộp tập, nút
+    «Download all new seasons», «Updated: …» ở Ranking.
 - **5 route «Test bản quyền» của trang Phim cũ luôn lỗi 500** (`/library/clear-samples`, `/library/enqueue-test`,
   `/library/test-url`, `/library/scan-queue`; `http_routes/routes_films.py`): gọi hàm không có trong `tools/lib_check`
   → nay gọi đúng `clear_samples` / `add_to_yt_queue` / `test_library_by_url` / `scan_all_lib_from_yt_queue`, đọc đúng

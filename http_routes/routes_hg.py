@@ -297,6 +297,16 @@ def hg_series_qualities(series_id: str, base: str | None = None):
         return _hg_err(e)
 
 
+@router.get("/api/hg/series/{series_id}/related")
+def hg_series_related(series_id: str, limit: int = 24, base: str | None = None):
+    """Port V2: WinUI «More like this» — RPC series.related. (V6: không importlib.reload.)"""
+    import agents.hongguo_bridge as hg
+    try:
+        return hg.series_related(series_id, _hg_base(base), limit=limit)
+    except Exception as e:  # noqa: BLE001
+        return _hg_err(e)
+
+
 @router.get("/api/hg/status")
 def hg_status(base: str | None = None):
     import importlib
@@ -666,17 +676,16 @@ def hg_img(url: str | None = None, u: str | None = None, base: str | None = None
     """Proxy ảnh cover qua Hongguo /img (HEIC → JPEG) — kèm UI token.
 
     Chấp nhận cả ``?url=`` (hongguo.html) và ``?u=`` (hongguo2).
+    Port V2: không reload module (reload mỗi ảnh làm mất cache → tải lại bìa liên tục); cache 7 ngày.
     """
-    import importlib
     import agents.hongguo_bridge as hg
-    hg = importlib.reload(hg)
     target = (url or u or "").strip()
     if not target:
         return JSONResponse({"error": "thiếu url"}, status_code=400)
     try:
         data, ctype = hg.fetch_img_proxy(target, _hg_base(base))
         return Response(content=data, media_type=ctype, headers={
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": "public, max-age=604800, immutable",
         })
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"error": str(e)}, status_code=502)
@@ -689,9 +698,7 @@ def hg_poster(name: str, base: str | None = None):
     Thiếu poster → 404 (không 502). Tên junk (job_id / downloads) cũng 404,
     tránh spam Bad Gateway khi Films UI dùng hg_name sai.
     """
-    import importlib
-    import agents.hongguo_bridge as hg
-    hg = importlib.reload(hg)
+    import agents.hongguo_bridge as hg      # port V2: không reload mỗi lần gọi
     name = (name or "").strip()
     if not name:
         return JSONResponse({"error": "thiếu name"}, status_code=400)
