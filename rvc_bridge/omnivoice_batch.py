@@ -20,17 +20,19 @@ def main(job_path: str) -> None:
     num_step = int(job.get("num_step", 32))         # nhiều bước hơn = ổn định, ít glitch
     guidance = float(job.get("guidance_scale", 2.0))
     model_id = job.get("model", "splendor1811/omnivoice-vietnamese")
+    language = job.get("language") or "Vietnamese"      # 2026-11-30: job tiếng Anh → "English" (core/lang)
     lines = job["lines"]
     total = len(lines)
 
-    print(f"loading omnivoice device={device} num_step={num_step} guidance={guidance}", flush=True)
+    print(f"loading omnivoice model={model_id} language={language} device={device} num_step={num_step} "
+          f"guidance={guidance}", flush=True)
     model = OmniVoice.from_pretrained(model_id, device_map=device, dtype=torch.float16)
     sr = int(model.sampling_rate)
 
     done = 0
     for i, vi in lines:
         try:
-            audios = model.generate(text=vi, language="Vietnamese", ref_audio=ref,
+            audios = model.generate(text=vi, language=language, ref_audio=ref,
                                     ref_text=ref_text, num_step=num_step,
                                     guidance_scale=guidance)
             a = audios[0]

@@ -24,7 +24,9 @@ def jobs_from_link(body: dict):
     from services import add_jobs
     b = body or {}
     try:
-        return add_jobs.create(str(b.get("url") or ""), b.get("parts") or [], str(b.get("group_title") or ""))
+        from core import lang as _lang      # 2026-11-30: ngôn ngữ đích (Tiếng Việt | English)
+        return add_jobs.create(str(b.get("url") or ""), b.get("parts") or [], str(b.get("group_title") or ""),
+                               target=_lang.name(b.get("target")))
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 

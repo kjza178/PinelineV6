@@ -116,7 +116,8 @@ def build_plan(work_dir: Path, segments: list[dict], target: str, *, force: bool
         # để lần này dùng tạm khi SIMPLE_REQUIRE_PLAN=0.)
         return T.ensure_hard_terms(plan)
     plan = T.ensure_hard_terms(plan)
-    if cfg.pronoun_analyze():
+    from core import lang as _lang
+    if cfg.pronoun_analyze() and not _lang.is_en(target):    # phân tích xưng hô — chỉ tiếng Việt (2026-11-30)
         try:
             from engines.pronoun_consistency import ensure_analyze_before_translate
             plan, _pa = ensure_analyze_before_translate(work_dir, plan, segments=segments, force=False)

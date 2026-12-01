@@ -52,6 +52,25 @@ ENGINE_CFG = {
 HF_HOME = _cfg.HF_HOME
 
 
+def _job_lang(path) -> str:
+    """Ngôn ngữ đích của job chứa `path` (work/<job>, work/<job>/tts, work/<job>/tts/_one_x…) theo manifest.
+    Không thuộc job nào (vd nghe thử giọng) → "vi". 2026-11-30 (core/lang)."""
+    from core import lang as _lang
+    p = Path(path)
+    for d in (p, *list(p.parents)[:3]):
+        if (d / "manifest.json").is_file():
+            return _lang.of_work_dir(d)
+    return "vi"
+
+
+def engine_for(work_dir, engine: str) -> str:
+    """Tiếng Anh chỉ OmniVoice đọc được (VieNeu = tiếng Việt) → job EN chọn vieneu thì tự đổi sang omnivoice."""
+    if engine == "vieneu" and _job_lang(work_dir) == "en":
+        print("[tts] job tiếng Anh — VieNeu chỉ đọc tiếng Việt → dùng OmniVoice (language=English)", flush=True)
+        return "omnivoice"
+    return engine
+
+
 def _refresh_engine_cfg() -> None:
     """2026-11-21: đọc LẠI cấu hình lồng tiếng mỗi lần chạy (đổi trong Cài đặt / pineline.config.json có hiệu lực
     ngay, không cần restart server). Trước: ENGINE_CFG + HF_HOME chụp 1 lần lúc import."""
@@ -501,8 +520,9 @@ def run_clone_tts(work_dir: str | Path, engine: str, voice: str, speed: float = 
                   force: bool = False) -> dict:
     if engine not in ENGINE_CFG:
         raise RuntimeError(f"Engine '{engine}' không hỗ trợ. Có: {', '.join(ENGINE_CFG)}")
-    cfg = ENGINE_CFG[engine]
     work_dir = Path(work_dir).resolve()   # tuyệt đối: worker chạy ở cwd venv khác vẫn đúng
+    engine = engine_for(work_dir, engine)
+    cfg = ENGINE_CFG[engine]
     m = Manifest(work_dir)
 
     script_path = work_dir / "script.json"
@@ -774,6 +794,15 @@ def _run_worker(engine: str, ref: Path, ref_text: str, out_dir: Path, speed: flo
     for k in ("model", "num_step", "guidance_scale", "batch_size"):
         if k in cfg:
             payload[k] = cfg[k]
+    # 2026-11-30: ngôn ngữ đích của job → OmniVoice nhận language + model đa ngôn ngữ (bản tinh chỉnh tiếng Việt
+    # không đọc tiếng Anh tốt). OMNI_MODEL_EN trong pineline.config.json (mặc định k2-fsa/OmniVoice).
+    lang = _job_lang(out_dir)
+    from core import lang as _lang
+    payload["language"] = _lang.tts_language(lang)
+    if engine == "omnivoice" and lang == "en":
+        payload["model"] = _cfg.get("OMNI_MODEL_EN") or "k2-fsa/OmniVoice"
+    if engine == "vieneu" and lang == "en":
+        raise RuntimeError("VieNeu chỉ đọc tiếng Việt — job tiếng Anh cần OmniVoice")
     job.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
     env = dict(os.environ)
@@ -911,6 +940,7 @@ def resynth_clip(work_dir: str | Path, i: int, engine: str, voice: str,
                  speed: float = 1.0) -> dict:
     """Đọc lại DUY NHẤT câu index i -> tts/seg_i.wav + vá tts.json. Trả entry."""
     work_dir = Path(work_dir).resolve()
+    engine = engine_for(work_dir, engine)
     segments = json.loads((work_dir / "script.json").read_text(encoding="utf-8"))
     seg = next((s for s in segments if s["i"] == i), None)
     if not seg or not seg.get("vi"):
@@ -943,7 +973,7 @@ def _similar(a: str, b: str) -> float:
 _WH_QA = None
 
 
-def _asr_check(clips_texts: list, device: str = None):
+def _asr_check(clips_texts: list, device: str = None, language: str = "vi"):
     """Nghe ngược list [(wav_path, expected_vi)] -> [(score, transcript)]. Whisper small."""
     global _WH_QA
     from faster_whisper import WhisperModel
@@ -954,7 +984,7 @@ def _asr_check(clips_texts: list, device: str = None):
     out = []
     for wav, exp in clips_texts:
         try:
-            segs, _ = _WH_QA.transcribe(str(wav), language="vi", beam_size=1)
+            segs, _ = _WH_QA.transcribe(str(wav), language=language, beam_size=1)
             tr = " ".join(s.text.strip() for s in segs).strip()
             out.append((_similar(tr, exp), tr))
         except Exception:  # noqa: BLE001
@@ -968,6 +998,7 @@ def verify_and_fix(work_dir, engine: str, voice: str, speed: float = 1.0,
     (rớt/sai chữ) hoặc rỗng -> tự gen lại (theo lô), lặp tối đa max_retries.
     'méo/rè' KHÔNG bắt ở đây (do chất giọng, gen lại không đổi) — dùng _cleanup_audio."""
     work_dir = Path(work_dir).resolve()
+    engine = engine_for(work_dir, engine)
     m = Manifest(work_dir)
     segments = json.loads((work_dir / "script.json").read_text(encoding="utf-8"))
     tts_path = work_dir / "tts.json"
@@ -983,7 +1014,7 @@ def verify_and_fix(work_dir, engine: str, voice: str, speed: float = 1.0,
     # 1) chấm điểm toàn bộ
     targets = [(c["i"], Path(c["audio"]), vi_by_i.get(c["i"], "")) for c in clips
                if c.get("audio") and vi_by_i.get(c["i"])]
-    scored = _asr_check([(p, t) for _, p, t in targets])
+    scored = _asr_check([(p, t) for _, p, t in targets], language=_job_lang(work_dir))
     bad = [(i, vi_for_tts(vi_by_i[i])) for (i, _p, _t), (sc, _tr) in zip(targets, scored) if sc < min_score]
     n_total = len(targets)
     print(f"[QA] {engine}/{voice}: {len(bad)}/{n_total} câu nghi lỗi (điểm < {min_score})")
@@ -1000,7 +1031,7 @@ def verify_and_fix(work_dir, engine: str, voice: str, speed: float = 1.0,
             if f.exists():
                 _cleanup_audio(f); _apply_speed(f, speed)
                 recheck.append((i, f, vi))
-        res = _asr_check([(p, t) for _, p, t in recheck])
+        res = _asr_check([(p, t) for _, p, t in recheck], language=_job_lang(work_dir))
         still = []
         for (i, f, vi), (sc, _tr) in zip(recheck, res):
             if sc < min_score:
@@ -1052,6 +1083,7 @@ def fix_glitches(work_dir, engine: str, voice: str, speed: float = 1.0,
     GIỮ bản sạch nhất trong {gốc + các lần gen}. Không thay nếu gen lại không tốt hơn."""
     import shutil
     work_dir = Path(work_dir).resolve()
+    engine = engine_for(work_dir, engine)
     segments = json.loads((work_dir / "script.json").read_text(encoding="utf-8"))
     vi_by_i = {s["i"]: s["vi"] for s in segments if s.get("vi")}
     tts_path = work_dir / "tts.json"

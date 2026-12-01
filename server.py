@@ -3049,7 +3049,8 @@ def _create(url: str, target: str, cookies_from_browser: str | None,
     work_dir = WORK_ROOT / job_id
     work_dir.mkdir(parents=True, exist_ok=True)
     m = Manifest(work_dir)
-    req = {"url": url, "target": target, "cookies_from_browser": cookies_from_browser}
+    from core import lang as _lang          # 2026-11-30: «Tiếng Việt» | «English» (chuẩn hoá tên)
+    req = {"url": url, "target": _lang.name(target), "cookies_from_browser": cookies_from_browser}
     if group:
         req.update(group)
     m.data["request"] = req
@@ -3069,10 +3070,11 @@ def _create_local_shell(target: str, *, job_key: str, title: str | None = None,
     work_dir = WORK_ROOT / job_id
     work_dir.mkdir(parents=True, exist_ok=True)
     m = Manifest(work_dir)
+    from core import lang as _lang          # 2026-11-30: «Tiếng Việt» | «English» (chuẩn hoá tên)
     req = {
         "url": None,
         "local": True,
-        "target": target,
+        "target": _lang.name(target),
         "title": title,
         "orig_path": orig_path,
     }
@@ -7276,6 +7278,15 @@ def delete_job(job_id: str):
         _job_index.remove(job_id)
     except Exception as e:  # noqa: BLE001
         print(f"[delete] index.remove {job_id}: {e}", flush=True)
+    # soát lại 2026-11-29: gỡ bản ghi hàng đăng YouTube của job (+ part) — từ R5 drain bỏ qua bản ghi không có thư mục
+    # job (coi là của instance khác) → bản ghi của job đã xoá nằm mãi, đếm sai «đang chờ đăng».
+    try:
+        import agents.auto_publisher as _ap
+        for jid_rm in (job_id, *parts):
+            _ap._dequeue_job_record(jid_rm, "*")
+        _ap._sync_queue_state_badge()
+    except Exception as e_pq:  # noqa: BLE001
+        print(f"[delete] gỡ {job_id} khỏi hàng đăng lỗi: {e_pq}", flush=True)
     return {"deleted": job_id, "parts_deleted": parts}
 
 
@@ -7584,6 +7595,65 @@ def _start_stale_running_sweep():
     threading.Thread(target=_loop, name="stale-running-sweep", daemon=True).start()
 
 
+# ───── 2026-11-29 (soát lại B8): job XONG bằng BẤT KỲ đường nào → đăng lên kênh đã gán ─────
+# Trước chỉ runner hàng chờ (_queue_run_one) và ghép Full nền gọi publish_on_done; job chạy bằng «Chạy tự động»,
+# «Chạy» (/start) hay làm lại 1 bước ngoài hàng chờ render xong thì không ai xếp đăng. Hook theo dõi manifest: job
+# chuyển sang «Xong» → publish_on_done (bỏ qua kênh đã có link, hàng đăng gộp theo (job, kênh) → gọi trùng vô hại);
+# không gán kênh mà bật «Tự đăng» → enqueue_publish như runner.
+_PUB_DONE_SEEN: set[str] = set()
+
+
+def _publish_on_done_hook(work_dir, data: dict) -> None:
+    wd = Path(work_dir)
+    try:
+        if wd.parent.resolve() != WORK_ROOT.resolve() or not isinstance(data, dict):
+            return
+    except OSError:
+        return
+    jid = wd.name
+    try:
+        from state.index import summarize as _summ
+        done = _summ(jid, data).get("status") == "done"
+    except Exception as e:  # noqa: BLE001
+        print(f"[auto-publish] {jid}: đọc trạng thái lỗi: {e}", flush=True)
+        return
+    if not done:
+        _PUB_DONE_SEEN.discard(jid)
+        return
+    if jid in _PUB_DONE_SEEN or data.get("request", {}).get("parent_job_id"):
+        return
+    _PUB_DONE_SEEN.add(jid)
+    pt = data.get("publish_to")
+    has_targets = isinstance(pt, dict) and bool(pt.get("accounts") or pt.get("account_id"))
+    if not has_targets and (data.get("yt_url") or data.get("yt_uploads") or not auto_publish_on()):
+        return
+
+    def _go():
+        try:
+            if has_targets:
+                from services import yt_publish
+                q = yt_publish.publish_on_done(jid)
+                if q:
+                    print(f"[auto-publish] {jid}: xong (ngoài hàng chờ) → xếp đăng lên {q}", flush=True)
+            else:
+                import agents.auto_publisher as _ap
+                _ap.enqueue_publish(jid)
+        except Exception as e:  # noqa: BLE001
+            print(f"[auto-publish] {jid}: xếp đăng sau khi xong lỗi: {e}", flush=True)
+    threading.Thread(target=_go, name=f"publish-on-done-{jid}", daemon=True).start()
+
+
+@app.on_event("startup")
+def _start_publish_on_done_hook():
+    if _UNDER_PYTEST:
+        return
+    try:
+        from core.manifest import register_write_hook
+        register_write_hook(_publish_on_done_hook)
+    except Exception as e:  # noqa: BLE001
+        print(f"[startup] publish-on-done hook lỗi: {e}", flush=True)
+
+
 @app.on_event("startup")
 def _start_film_db_hook():
     """2026-11-20: thư viện (films.db) theo kịp trạng thái job ngay khi manifest đổi (không chờ mở tab / cờ feeder)."""
@@ -7750,7 +7820,7 @@ def api_agent_brain_tick():
 @app.get("/api/models")
 @app.get("/api/llm/models")
 def get_available_llm_models():
-    """Trả về danh sách toàn bộ các model LLM khả dụng (llama-server :8083, Ollama, 9router)."""
+    """Trả về danh sách toàn bộ các model LLM khả dụng (llama-server :8083, Ollama, nhà cung cấp API)."""
     try:
         from engines.llm import list_available_models
         return list_available_models()

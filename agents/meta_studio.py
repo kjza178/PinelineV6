@@ -1672,7 +1672,7 @@ Trả về DUY NHẤT một khối JSON hợp lệ theo cấu trúc sau (không 
     try:
         reply = _call_chatgpt(messages, model="gpt-5-6")
     except Exception as e_gpt:
-        # Fallback 2: Local LLM qua 9router / Ollama
+        # Fallback 2: AI trên máy (llama-server / Ollama)
         try:
             from engines.llm import chat
             engine_used = "local_llm"

@@ -283,6 +283,49 @@ def _dir_row(item: str, p: Path | None, status_if_missing: str, fix: str, want_f
         row(item, status_if_missing, f"{p} không tồn tại", fix)
 
 
+def _hf_cached(hf_home: str, model_id: str) -> bool:
+    """Model HuggingFace đã nằm trong cache HF_HOME (thư mục hub/models--org--name có snapshots)."""
+    if not hf_home or "/" not in model_id:
+        return False
+    d = Path(hf_home) / "hub" / ("models--" + model_id.replace("/", "--")) / "snapshots"
+    try:
+        return d.is_dir() and any(d.iterdir())
+    except OSError:
+        return False
+
+
+def check_omnivoice(m) -> None:
+    """2026-11-30: OmniVoice — engine lồng tiếng thứ 2, BẮT BUỘC cho job tiếng Anh (VieNeu chỉ đọc tiếng Việt)."""
+    import subprocess
+    fix = "scripts\\install_omnivoice.bat (dùng lại / tạo venv, tải model, đọc thử tiếng Anh)"
+    py = m.setting("OMNI_PY", "")
+    if not py or not Path(py).is_file():
+        row("OmniVoice (python)", OPT, f"{py or 'chưa đặt OMNI_PY'} — không có thì job tiếng Anh không lồng tiếng được", fix)
+        return
+    code = "import torch, omnivoice; print(torch.__version__, torch.cuda.is_available())"
+    try:
+        r = subprocess.run([py, "-c", code], capture_output=True, text=True, timeout=180)
+        line = ((r.stdout or "").strip().splitlines() or [""])[-1]
+        ok = r.returncode == 0
+        err = ((r.stderr or "").strip().splitlines() or [""])[-1]
+    except Exception as e:  # noqa: BLE001
+        ok, line, err = False, "", str(e)
+    if not ok:
+        row("OmniVoice (python)", WARN, f"{py}: không import được omnivoice — {err[:120]}", fix)
+        return
+    row("OmniVoice (python)", OK if line.endswith("True") else WARN,
+        f"{py} · torch {line}" + ("" if line.endswith("True") else " — chạy CPU (rất chậm)"),
+        "" if line.endswith("True") else fix + " --cuda cu128")
+    hf = m.setting("HF_HOME", "")
+    for key, default, what in (("OMNI_MODEL", "splendor1811/omnivoice-vietnamese", "tiếng Việt"),
+                               ("OMNI_MODEL_EN", "k2-fsa/OmniVoice", "tiếng Anh")):
+        mid = m.setting(key, "") or default
+        got = _hf_cached(hf, mid)
+        row(f"OmniVoice model {what}", OK if got else OPT,
+            f"{mid} — {'đã tải' if got else 'chưa có trong HF_HOME, job đầu tiên sẽ tự tải (cần mạng)'}",
+            "" if got else fix)
+
+
 def check_dirs(m) -> None:
     copy = "Chép tay từ máy cũ (không có trong git)"
     _dir_row("voices/", ROOT / "voices", MISS, copy)
@@ -344,6 +387,7 @@ def main(argv: list[str] | None = None) -> int:
         check_cloud(m, a.offline)
         check_hongguo(m, a.offline)
         check_dirs(m)
+        check_omnivoice(m)
 
     w1 = max(len(r[0]) for r in ROWS) + 2
     w2 = max(len(r[1]) for r in ROWS) + 2

@@ -73,19 +73,45 @@ YT_HUGE_SIZE_BYTES = 64 * 1024 * 1024 * 1024
 
 _lock = threading.Lock()
 _scan_lock = threading.Lock()
-_publish_serial_lock = threading.Lock()
 _active_jobs: set[str] = set()
 _worker_thread: threading.Thread | None = None
 _drain_thread: threading.Thread | None = None
 _stop_event = threading.Event()
 # port lỗi V2 11-21 (skip-scan-publish): «Bỏ qua video đang đăng» trước chỉ gọi yt_uploader → không huỷ được upload
 # chạy TRONG server. Cờ này được kiểm trước mỗi đoạn upload.
-_skip_current = threading.Event()
+_skip_current = threading.Event()      # «bỏ qua» cho luồng KHÔNG có khoá (job, kênh) — tương thích cũ
+
+# 2026-11-30: ĐĂNG SONG SONG — mỗi lượt đăng là 1 cặp (job, kênh). Cho phép: 1 video lên nhiều kênh CÙNG LÚC và
+# nhiều video lên 1 kênh cùng lúc, tối đa upload_concurrency() lượt (YT_UPLOAD_CONCURRENCY, mặc định 2).
+_tl = threading.local()                 # _tl.key = khoá (job, kênh) của lượt đăng đang chạy trên luồng này
+_skip_keys: dict[str, threading.Event] = {}
+_ACTIVE_INFO: dict[str, dict] = {}      # khoá → {job_id, account_id, title, stage, progress}
+_split_locks: dict[str, threading.Lock] = {}
+
+
+def upload_concurrency() -> int:
+    """Số lượt đăng chạy cùng lúc (cả máy). YT_UPLOAD_CONCURRENCY trong pineline.config.json (1–4, mặc định 2)."""
+    try:
+        from core.config import get
+        v = int(float(get("YT_UPLOAD_CONCURRENCY") or 2))
+    except (TypeError, ValueError):
+        v = 2
+    return max(1, min(v, 4))
+
+
+def _key(job_id: str, account_id: str | None) -> str:
+    return f"{job_id}|{account_id or '*'}"
+
+
+def _cur_key() -> str | None:
+    return getattr(_tl, "key", None)
 
 
 def _check_skip() -> None:
     """D9: điểm kiểm «Bỏ qua video đang đăng» giữa các bước (sinh tiêu đề, ảnh bìa, cắt phần, giữa các phần)."""
-    if _skip_current.is_set() or _stop_event.is_set():
+    k = _cur_key()
+    ev = _skip_keys.get(k) if k else None
+    if (ev is not None and ev.is_set()) or (k is None and _skip_current.is_set()) or _stop_event.is_set():
         raise UploadSkipped("người dùng bỏ qua video đang đăng")
 
 
@@ -143,13 +169,28 @@ def update_auto_state(**kwargs) -> dict[str, Any]:
                     AUTO_STATE.update(disk_data)
             except Exception:
                 pass
+        k = _cur_key()
+        if k and k in _ACTIVE_INFO:     # đăng song song: tiến độ riêng từng lượt (UI đọc active_uploads)
+            info = _ACTIVE_INFO[k]
+            for src, dst in (("current_stage", "stage"), ("progress_percent", "progress"), ("current_title", "title"),
+                             ("file_size_mb", "size_mb")):
+                if src in kwargs and kwargs[src] is not None:
+                    info[dst] = kwargs[src]
+        kwargs["active_uploads"] = [dict(v) for v in _ACTIVE_INFO.values()]
         AUTO_STATE.update(kwargs)
         cur = dict(AUTO_STATE)
     try:
         from core.fileio import atomic_write_json
         atomic_write_json(_data_path(STATE_FILE), cur)
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        print(f"[auto-publish] ghi trạng thái lỗi: {e}", flush=True)
+    try:                         # 2026-11-30: UI không polling — đẩy tiến độ đăng qua SSE
+        from events.bus import bus
+        bus.publish("auto_publish.state", {"active_uploads": cur.get("active_uploads") or [],
+                                           "queue_count": cur.get("queue_count") or 0,
+                                           "last_error": cur.get("last_error")})
+    except Exception as e:  # noqa: BLE001
+        print(f"[auto-publish] phát sự kiện trạng thái lỗi: {e}", flush=True)
     return cur
 
 
@@ -342,22 +383,41 @@ def is_pid_alive(pid: int) -> bool:
         return False
 
 
-def get_job_lock_path(job_id: str) -> Path:
-    """Xác định đường dẫn file lock của job (ưu tiên trong thư mục work/<job_id>)."""
+def _acc_tag(account_id: str | None) -> str:
+    import re as _re
+    return _re.sub(r"[^A-Za-z0-9_-]", "_", str(account_id or ""))[:64]
+
+
+def get_job_lock_path(job_id: str, account_id: str | None = None) -> Path:
+    """Khoá đăng của job (ưu tiên trong work/<job_id>). 2026-11-30: có kênh → khoá RIÊNG (job, kênh) — cùng 1 video
+    đăng lên nhiều kênh cùng lúc được; không kênh = khoá chung như cũ."""
+    w_dir = _work_dir(job_id)
+    tag = _acc_tag(account_id)
+    if w_dir.is_dir():
+        return w_dir / (f".upload.{tag}.lock" if tag else ".upload.lock")
+    return DATA_DIR / (f".upload_{job_id}.{tag}.lock" if tag else f".upload_{job_id}.lock")
+
+
+def _job_lock_paths(job_id: str) -> list[Path]:
+    """Mọi khoá đăng của job (chung + từng kênh)."""
+    out: list[Path] = []
     w_dir = _work_dir(job_id)
     if w_dir.is_dir():
-        return w_dir / ".upload.lock"
-    return DATA_DIR / f".upload_{job_id}.lock"
+        out += list(w_dir.glob(".upload*.lock"))
+    if DATA_DIR.is_dir():
+        out += list(DATA_DIR.glob(f".upload_{job_id}*.lock"))
+    return out
 
 
-def acquire_job_lock(job_id: str, stale_sec: float = 14400.0) -> tuple[int | None, Path, int | None]:
+def acquire_job_lock(job_id: str, stale_sec: float = 14400.0,
+                     account_id: str | None = None) -> tuple[int | None, Path, int | None]:
     """
-    Chiếm lock liên tiến trình cho job_id.
+    Chiếm lock liên tiến trình cho (job_id, kênh).
     Trả về (fd, lock_path, owner_pid).
     Nếu fd is not None: chiếm lock thành công.
     Nếu fd is None: job đang bị tiến trình owner_pid giữ lock.
     """
-    lock_path = get_job_lock_path(job_id)
+    lock_path = get_job_lock_path(job_id, account_id)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     if lock_path.exists():
         try:
@@ -410,54 +470,53 @@ def acquire_global_publish_lock(
     stale_sec: float = 14400.0,
 ) -> tuple[int | None, Path]:
     """
-    Chiếm khoá upload toàn cục liên tiến trình để đảm bảo tại mọi thời điểm
-    CHỈ CÓ DUY NHẤT 1 JOB được tạo metadata/thumb/upload.
-    Nếu có job trước đang upload dở, hàm này sẽ CHỜ đến khi job trước hoàn tất,
-    tuyệt đối không ghi đè hoặc bỏ qua job trước hay job sau.
+    Chiếm 1 «ô» khoá upload toàn cục liên tiến trình. 2026-11-30: tối đa upload_concurrency() lượt đăng cùng lúc
+    (YT_UPLOAD_CONCURRENCY, mặc định 2; = 1 là tuần tự như trước). Hết ô → CHỜ tới khi có ô trống, không ghi đè /
+    bỏ qua lượt nào.
     """
-    lock_path = _data_path(GLOBAL_PUBLISH_LOCK_FILE)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    base = _data_path(GLOBAL_PUBLISH_LOCK_FILE)
+    base.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     logged_wait = False
-
     while not _stop_event.is_set():
-        if lock_path.exists():
-            try:
-                content = lock_path.read_text(encoding="utf-8").strip().split()
-                owner_pid = int(content[0]) if content else -1
-                owner_job = content[2] if len(content) > 2 else "?"
-                mtime = lock_path.stat().st_mtime
-                if not is_pid_alive(owner_pid) or (time.time() - mtime > stale_sec):
-                    try:
-                        lock_path.unlink()
-                    except OSError:
-                        pass
-                else:
-                    if not logged_wait:
-                        print(
-                            f"[auto-publish] Job {job_id} đã xếp vào hàng đợi upload — đang chờ job {owner_job} (PID {owner_pid}) upload xong...",
-                            flush=True,
-                        )
-                        logged_wait = True
-                        _sync_queue_state_badge()
-                    if time.time() - t0 > wait_timeout:
-                        return None, lock_path
-                    time.sleep(2.0)
-                    continue
-            except Exception:
-                pass
+        for lock_path in _global_slots(base):
+            fd = _try_slot(lock_path, job_id, stale_sec)
+            if fd is not None:
+                return fd, lock_path
+        if not logged_wait:
+            print(f"[auto-publish] Job {job_id}: đủ {upload_concurrency()} lượt đang đăng — chờ có chỗ trống…", flush=True)
+            logged_wait = True
+            _sync_queue_state_badge()
+        if time.time() - t0 > wait_timeout:
+            return None, base
+        time.sleep(2.0)
+    return None, base
 
+
+def _global_slots(base: Path) -> list[Path]:
+    n = upload_concurrency()
+    return [base] + [base.with_name(f"{base.name}.{k}") for k in range(1, n)]
+
+
+def _try_slot(lock_path: Path, job_id: str, stale_sec: float) -> int | None:
+    """Chiếm 1 ô khoá toàn cục (O_EXCL); ô của tiến trình chết / quá hạn thì dọn rồi chiếm."""
+    if lock_path.exists():
         try:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_RDWR)
-            os.write(fd, f"{os.getpid()} {time.time():.0f} {job_id}\n".encode("utf-8"))
-            _active_lock_paths.add(lock_path)
-            return fd, lock_path
-        except (FileExistsError, PermissionError):
-            if time.time() - t0 > wait_timeout:
-                return None, lock_path
-            time.sleep(1.0)
-
-    return None, lock_path
+            content = lock_path.read_text(encoding="utf-8").strip().split()
+            owner_pid = int(content[0]) if content else -1
+            if is_pid_alive(owner_pid) and (time.time() - lock_path.stat().st_mtime < stale_sec):
+                return None
+            lock_path.unlink()
+        except (OSError, ValueError) as e:
+            print(f"[auto-publish] đọc / dọn ô khoá {lock_path.name}: {e}", flush=True)
+            return None
+    try:
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        os.write(fd, f"{os.getpid()} {time.time():.0f} {job_id}\n".encode("utf-8"))
+        _active_lock_paths.add(lock_path)
+        return fd
+    except (FileExistsError, PermissionError):
+        return None
 
 
 def release_global_publish_lock(fd: int | None, lock_path: Path | None) -> None:
@@ -482,17 +541,18 @@ def is_any_job_uploading(stale_sec: float = 14400.0) -> tuple[bool, str | None]:
     """
     with _lock:
         if _active_jobs:
-            return True, next(iter(_active_jobs))
-    if _data_path(GLOBAL_PUBLISH_LOCK_FILE).exists():
+            return True, next(iter(_active_jobs)).split("|", 1)[0]
+    for slot in _global_slots(_data_path(GLOBAL_PUBLISH_LOCK_FILE)):
+        if not slot.exists():
+            continue
         try:
-            content = _data_path(GLOBAL_PUBLISH_LOCK_FILE).read_text(encoding="utf-8").strip().split()
+            content = slot.read_text(encoding="utf-8").strip().split()
             owner_pid = int(content[0]) if content else -1
             owner_job = content[2] if len(content) > 2 else None
-            mtime = _data_path(GLOBAL_PUBLISH_LOCK_FILE).stat().st_mtime
-            if is_pid_alive(owner_pid) and (time.time() - mtime < stale_sec):
+            if is_pid_alive(owner_pid) and (time.time() - slot.stat().st_mtime < stale_sec):
                 return True, owner_job
-        except Exception:
-            pass
+        except (OSError, ValueError) as e:
+            print(f"[auto-publish] đọc ô khoá {slot.name}: {e}", flush=True)
     st = get_auto_state()
     cur_jid = st.get("current_job_id")
     if cur_jid and st.get("current_stage") not in (None, "idle"):
@@ -504,18 +564,16 @@ def is_any_job_uploading(stale_sec: float = 14400.0) -> tuple[bool, str | None]:
 def is_job_uploading(job_id: str) -> bool:
     """Kiểm tra job có đang được xử lý upload ở bất kỳ tiến trình nào không."""
     with _lock:
-        if job_id in _active_jobs:
+        if any(k.split("|", 1)[0] == job_id for k in _active_jobs):
             return True
-    lock_path = get_job_lock_path(job_id)
-    if lock_path.exists():
+    for lock_path in _job_lock_paths(job_id):        # khoá chung + khoá từng kênh (2026-11-30)
         try:
             content = lock_path.read_text(encoding="utf-8").strip().split()
             owner_pid = int(content[0]) if content else -1
-            mtime = lock_path.stat().st_mtime
-            if is_pid_alive(owner_pid) and (time.time() - mtime < 14400.0):
+            if is_pid_alive(owner_pid) and (time.time() - lock_path.stat().st_mtime < 14400.0):
                 return True
-        except Exception:
-            pass
+        except (OSError, ValueError) as e:
+            print(f"[auto-publish] đọc khoá {lock_path.name}: {e}", flush=True)
     return False
 
 
@@ -658,6 +716,72 @@ def format_youtube_title(ai_title: str, clean_name: str = "", season: int | None
     return _truncate_word_safe(final, 95)
 
 
+# ───────────── 2026-11-30: đăng tiếp (resumable upload session lưu ra đĩa) ─────────────
+RESUME_MAX_AGE_SEC = 6 * 24 * 3600          # phiên upload YouTube sống ~1 tuần
+
+
+def _resume_path(v_path: Path, account_id: str | None) -> Path:
+    import hashlib
+    st = v_path.stat()
+    sig = f"{account_id or ''}|{v_path.resolve()}|{st.st_size}|{int(st.st_mtime)}"
+    return _data_path(DATA_DIR / "yt_resume") / (hashlib.sha1(sig.encode("utf-8")).hexdigest()[:20] + ".json")
+
+
+def _resume_save(sess: Path, uri: str, v_path: Path, account_id: str | None, title: str) -> None:
+    try:
+        old = json.loads(sess.read_text(encoding="utf-8")) if sess.is_file() else {}
+    except (OSError, ValueError):
+        old = {}
+    if old.get("uri") == uri:
+        return
+    try:
+        sess.parent.mkdir(parents=True, exist_ok=True)
+        from core.fileio import atomic_write_json
+        atomic_write_json(sess, {"uri": uri, "path": str(v_path), "account_id": account_id, "title": str(title)[:100],
+                                 "created": time.time()})
+    except OSError as e:
+        print(f"[auto-upload] lưu phiên đăng tiếp lỗi: {e}", flush=True)
+
+
+def _resume_drop(sess: Path) -> None:
+    try:
+        sess.unlink(missing_ok=True)
+    except OSError as e:
+        print(f"[auto-upload] xoá phiên đăng tiếp lỗi: {e}", flush=True)
+
+
+def _resume_attach(req, sess: Path, v_path: Path):
+    """Có phiên cũ còn hạn → gắn vào req và hỏi YouTube đã nhận bao nhiêu byte (PUT Content-Range: bytes */size).
+    308 + Range → tải tiếp từ byte kế; 200/201 → phiên đã xong (trả response video); 404/410 / lỗi → bỏ phiên, tải mới."""
+    if not sess.is_file():
+        return None
+    try:
+        d = json.loads(sess.read_text(encoding="utf-8"))
+        uri = str(d.get("uri") or "")
+        if not uri or time.time() - float(d.get("created") or 0) > RESUME_MAX_AGE_SEC:
+            _resume_drop(sess)
+            return None
+        size = v_path.stat().st_size
+        resp, content = req.http.request(uri, method="PUT",
+                                         headers={"Content-Range": f"bytes */{size}", "Content-Length": "0"})
+        code = int(getattr(resp, "status", 0) or 0)
+        if code in (200, 201):
+            return json.loads(content.decode("utf-8") if isinstance(content, bytes) else content)
+        if code == 308:
+            rng = resp.get("range") or resp.get("Range") or ""
+            done = int(rng.rsplit("-", 1)[-1]) + 1 if rng else 0
+            req.resumable_uri = uri
+            req.resumable_progress = done
+            print(f"[auto-upload] ĐĂNG TIẾP {v_path.name}: YouTube đã nhận {done // (1024 * 1024)} / "
+                  f"{size // (1024 * 1024)} MB — tải tiếp từ đó", flush=True)
+            return None
+        print(f"[auto-upload] phiên đăng tiếp hết hạn (HTTP {code}) — tải lại từ đầu", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[auto-upload] không đăng tiếp được ({type(e).__name__}: {e}) — tải lại từ đầu", flush=True)
+    _resume_drop(sess)
+    return None
+
+
 def upload_to_youtube(
     video_path: str | Path,
     title: str,
@@ -722,37 +846,50 @@ def upload_to_youtube(
     chunk = 64 * 1024 * 1024        # 2026-11-27: 256 MB → 64 MB để «Bỏ qua» có tác dụng nhanh (kiểm giữa các đoạn)
     media = MediaFileUpload(str(v_path), chunksize=chunk, resumable=True)
     req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
+    # 2026-11-30: ĐĂNG TIẾP (resume) — phiên upload của YouTube lưu ra đĩa; đứt mạng / restart / tắt máy → lần sau
+    # hỏi YouTube đã nhận bao nhiêu byte rồi tải TIẾP từ đó (không tải lại từ 0). Phiên đã xong ở phía YouTube → nhận
+    # luôn video, không đăng trùng.
+    sess = _resume_path(v_path, account_id)
+    done_resp = _resume_attach(req, sess, v_path)
+    if done_resp is not None:
+        print(f"[auto-upload] phiên tải lên trước đã xong phía YouTube — dùng lại video {done_resp.get('id')}", flush=True)
 
     def _chunk_loop(rq) -> dict:
         resp = None
         while resp is None:
-            if _skip_current.is_set() or _stop_event.is_set():
-                raise UploadSkipped("người dùng bỏ qua video đang đăng")
+            _check_skip()
             touch_active_locks()
-            status, resp = rq.next_chunk()
+            # num_retries: lỗi mạng / 5xx tạm thời → thư viện tự thử lại đoạn đó (backoff), không bỏ cả video
+            status, resp = rq.next_chunk(num_retries=5)
             touch_active_locks()
+            if getattr(rq, "resumable_uri", None):
+                _resume_save(sess, rq.resumable_uri, v_path, account_id, title)
             if status:
                 prog = int(status.progress() * 100)
                 update_auto_state(progress_percent=prog, current_stage="uploading")
                 print(f"[auto-upload] Đang tải lên: {prog}%", flush=True)
         return resp
 
-    response = None
+    response = done_resp
     try:
-        response = _chunk_loop(req)
+        if response is None:
+            response = _chunk_loop(req)
     except UploadSkipped:
+        _resume_drop(sess)                 # người dùng bỏ qua → không giữ phiên để «đăng tiếp»
         raise
     except Exception as e_up:
         err_str = str(e_up)
         if "invalidTags" in err_str or "keywords" in err_str:
             print("[auto-upload] YouTube báo invalidTags -> Tự động bỏ tags và thử lại...", flush=True)
             body["snippet"]["tags"] = []
+            _resume_drop(sess)             # phiên cũ mang tags lỗi → phiên mới
             media = MediaFileUpload(str(v_path), chunksize=chunk, resumable=True)
             req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
             response = _chunk_loop(req)
         else:
             raise
 
+    _resume_drop(sess)
     video_id = response.get("id")
     if not video_id:
         return {"ok": False, "error": "Upload thành công nhưng không lấy được Video ID từ YouTube"}
@@ -970,54 +1107,65 @@ def _own_record(item: dict) -> bool:
 
 
 def _drain_publish_queue_loop() -> None:
-    """Vòng lặp lấy từng job từ hàng đợi ra xuất bản tuần tự cho đến khi hết.
-    Chỉ bản ghi của instance này (_own_record) — bản ghi instance khác để nguyên cho instance đó."""
+    """Điều phối hàng đăng: chạy tối đa upload_concurrency() lượt (job, kênh) CÙNG LÚC — 1 video lên nhiều kênh và nhiều
+    video lên 1 kênh song song (2026-11-30; trước: lấy items[0] tuần tự). Chỉ bản ghi của instance này
+    (_own_record). Hết hạn mức YouTube → ngừng nhận lượt mới (lượt đang chạy làm nốt)."""
     global _quota_until
+    running: dict[str, threading.Thread] = {}
     while not _stop_event.is_set():
-        items = [it for it in _read_publish_queue() if _own_record(it)]
-        if not items:
+        for k, t in list(running.items()):
+            if not t.is_alive():
+                running.pop(k, None)
+        stop_new = time.time() < _quota_until
+        items = [] if stop_new else [it for it in _read_publish_queue() if _own_record(it)]
+        if not items and not running:
             _sync_queue_state_badge()
             break
-        item = items[0]
-        jid = str(item.get("job_id") or "").strip()
-        if not jid:
-            _dequeue_job_record("")
-            continue
-        try:
-            res = publish_job(
-                jid,
-                privacy=item.get("privacy"),
-                schedule_hours=item.get("schedule_hours"),
-                force=bool(item.get("force", False)),
-                allow_oversized=bool(item.get("allow_oversized", False)),
-                account_id=item.get("account_id") or None,
-            )
-            if isinstance(res, dict) and res.get("stop_queue"):
-                _quota_until = time.time() + QUOTA_COOLDOWN_SEC
-                print(
-                    f"[auto-publish] DỪNG hàng đợi upload — YouTube uploadLimitExceeded "
-                    f"(job {jid}). Các job còn lại giữ trong queue, không upload tiếp.",
-                    flush=True,
-                )
+        cap = upload_concurrency()
+        for item in items:
+            if len(running) >= cap:
                 break
-        except Exception as e:
-            print(f"[auto-publish] Lỗi khi xử lý hàng đợi cho job {jid}: {e}", flush=True)
-            if _is_yt_upload_limit_error(e):
-                _quota_until = time.time() + QUOTA_COOLDOWN_SEC
-                update_auto_state(
-                    last_error=f"Dừng upload: YouTube uploadLimitExceeded ({jid}): {e}",
-                    current_stage="idle",
-                    current_job_id=None,
-                    progress_percent=0,
-                )
-                print(
-                    f"[auto-publish] DỪNG hàng đợi — uploadLimitExceeded. Giữ job trong queue.",
-                    flush=True,
-                )
-                break
-            _dequeue_job_record(jid, item.get("account_id") or None)
-            _sync_queue_state_badge()
+            jid = str(item.get("job_id") or "").strip()
+            if not jid:
+                _dequeue_job_record("")
+                continue
+            k = _key(jid, item.get("account_id") or _default_v6_account())
+            with _lock:
+                busy = k in _active_jobs
+            if k in running or busy:
+                continue
+            t = threading.Thread(target=_drain_one, args=(item,), name=f"auto-publish-{jid}", daemon=True)
+            running[k] = t
+            t.start()
         time.sleep(1.0)
+
+
+def _drain_one(item: dict) -> None:
+    """1 lượt đăng của hàng đăng (luồng riêng)."""
+    global _quota_until
+    jid = str(item.get("job_id") or "").strip()
+    try:
+        res = publish_job(
+            jid,
+            privacy=item.get("privacy"),
+            schedule_hours=item.get("schedule_hours"),
+            force=bool(item.get("force", False)),
+            allow_oversized=bool(item.get("allow_oversized", False)),
+            account_id=item.get("account_id") or None,
+        )
+        if isinstance(res, dict) and res.get("stop_queue"):
+            _quota_until = time.time() + QUOTA_COOLDOWN_SEC
+            print(f"[auto-publish] DỪNG nhận lượt đăng mới — YouTube uploadLimitExceeded (job {jid}). "
+                  "Các bản ghi còn lại giữ trong hàng.", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[auto-publish] Lỗi khi xử lý hàng đợi cho job {jid}: {e}", flush=True)
+        if _is_yt_upload_limit_error(e):
+            _quota_until = time.time() + QUOTA_COOLDOWN_SEC
+            update_auto_state(last_error=f"Dừng upload: YouTube uploadLimitExceeded ({jid}): {e}",
+                              current_stage="idle", current_job_id=None, progress_percent=0)
+            return
+        _dequeue_job_record(jid, item.get("account_id") or None)
+        _sync_queue_state_badge()
 
 
 def publish_job(
@@ -1030,8 +1178,8 @@ def publish_job(
 ) -> dict[str, Any]:
     """
     Quy trình toàn diện: Sinh Metadata qua Aurora → Dựng Thumbnail 16:9 → Upload lên YouTube.
-    Được bảo vệ bởi khoá tuần tự toàn cục (_publish_serial_lock + GLOBAL_PUBLISH_LOCK_FILE)
-    để khi 2 job xong sát nhau, job sau sẽ xếp hàng đợi job trước upload xong 100% mới chạy tiếp.
+    Mỗi lượt = 1 cặp (job, kênh); tối đa upload_concurrency() lượt chạy cùng lúc (ô khoá GLOBAL_PUBLISH_LOCK_FILE.*),
+    lượt sau chờ có ô trống (2026-11-30, trước: tuần tự 1 video).
     """
     job_id = str(job_id).strip()
     if not job_id:
@@ -1090,39 +1238,52 @@ def publish_job(
     )
     _sync_queue_state_badge()
 
+    # 2026-11-30: đăng song song — mỗi lượt là 1 cặp (job, kênh); cùng 1 cặp không chạy 2 lần, cặp khác chạy song song
+    acc_eff = account_id or _default_v6_account()
+    key = _key(job_id, acc_eff)
     with _lock:
-        if job_id in _active_jobs:
-            print(f"[auto-publish] Job {job_id} đã nằm trong luồng chờ/xử lý của tiến trình hiện tại.", flush=True)
+        if key in _active_jobs:
+            print(f"[auto-publish] {job_id} → kênh {acc_eff}: đang đăng trong tiến trình này.", flush=True)
             return {"ok": True, "queued": True, "skipped": True, "reason": "job already queued/active in current process"}
-        _active_jobs.add(job_id)
+        _active_jobs.add(key)
 
     global_fd: int | None = None
     global_lp: Path | None = None
     lock_fd: int | None = None
     lock_path: Path | None = None
     result: dict[str, Any] = {"ok": False}
+    _tl.key = key
+    _skip_keys[key] = threading.Event()
 
     try:
-        # 1. Xếp hàng tuần tự trong cùng tiến trình & liên tiến trình (chờ job trước upload xong)
-        with _publish_serial_lock:
-            global_fd, global_lp = acquire_global_publish_lock(job_id)
-            if global_fd is None:
-                result = {"ok": False, "error": f"Quá thời gian chờ khoá upload toàn cục cho job {job_id}"}
-                return result
-
-            # 2. Chiếm lock riêng của job_id
-            lock_fd, lock_path, owner_pid = acquire_job_lock(job_id)
-            if lock_fd is None:
-                print(f"[auto-publish] Job {job_id} đang được upload bởi tiến trình PID {owner_pid}, bỏ qua.", flush=True)
-                result = {"ok": False, "skipped": True, "reason": f"job currently being published by PID {owner_pid}"}
-                return result
-
-            result = _publish_job_internal(job_id, privacy=privacy, schedule_hours=schedule_hours, force=force,
-                                           account_id=account_id)
+        # 1. Chiếm 1 ô đăng (tối đa upload_concurrency() lượt cùng lúc, liên tiến trình)
+        global_fd, global_lp = acquire_global_publish_lock(job_id)
+        if global_fd is None:
+            result = {"ok": False, "error": f"Quá thời gian chờ khoá upload toàn cục cho job {job_id}"}
             return result
+
+        # 2. Chiếm khoá riêng (job, kênh)
+        lock_fd, lock_path, owner_pid = acquire_job_lock(job_id, account_id=acc_eff)
+        if lock_fd is None:
+            print(f"[auto-publish] {job_id} → kênh {acc_eff} đang được đăng bởi tiến trình PID {owner_pid}, bỏ qua.",
+                  flush=True)
+            result = {"ok": False, "skipped": True, "reason": f"job currently being published by PID {owner_pid}"}
+            return result
+
+        with _lock:
+            _ACTIVE_INFO[key] = {"job_id": job_id, "account_id": acc_eff, "title": job_id, "stage": "metadata",
+                                 "progress": 0}
+        result = _publish_job_internal(job_id, privacy=privacy, schedule_hours=schedule_hours, force=force,
+                                       account_id=acc_eff)
+        return result
     finally:
         release_job_lock(lock_fd, lock_path)
         release_global_publish_lock(global_fd, global_lp)
+        with _lock:
+            _ACTIVE_INFO.pop(key, None)
+        _skip_keys.pop(key, None)
+        _tl.key = None
+        update_auto_state()            # active_uploads cập nhật (bỏ lượt vừa xong)
         stop_q = bool(result.get("stop_queue") or result.get("upload_limit_exceeded"))
         if stop_q:
             # Giữ job (và phần còn lại) trong queue — hết hạn mức thì upload tiếp sẽ fail hàng loạt
@@ -1134,14 +1295,14 @@ def publish_job(
         else:
             _dequeue_job_record(job_id, account_id or None)
             with _lock:
-                _active_jobs.discard(job_id)
+                _active_jobs.discard(key)
             _sync_queue_state_badge()
             # Nếu vẫn còn job trong hàng đợi thì kích hoạt xử lý tiếp
             if _read_publish_queue() and not _stop_event.is_set():
                 _drain_publish_queue_async()
         if stop_q:
             with _lock:
-                _active_jobs.discard(job_id)
+                _active_jobs.discard(key)
 
 
 # ───────────── 2026-11-29: video dài hơn giới hạn YouTube (12 h) → chia nhiều phần khi đăng ─────────────
@@ -1160,7 +1321,11 @@ def _upload_parts_for(job_id: str, out_path: str | Path) -> list[dict]:
     def _prog(k, n):
         touch_active_locks()
         update_auto_state(current_stage=f"cắt phần {k}/{n}")
-    return yt_split.ensure_parts(_work_dir(job_id), out_path, duration_sec=dur, on_progress=_prog)
+    # 2026-11-30: 2 kênh cùng đăng 1 video dài song song → chỉ 1 luồng cắt, luồng kia dùng lại phần đã cắt
+    with _lock:
+        lk = _split_locks.setdefault(job_id, threading.Lock())
+    with lk:
+        return yt_split.ensure_parts(_work_dir(job_id), out_path, duration_sec=dur, on_progress=_prog)
 
 
 def _split_done_urls(job_id: str, account_id: str) -> dict[str, str]:
@@ -1360,8 +1525,9 @@ def _publish_job_internal(
         )
 
     # D9: cờ «Bỏ qua» chỉ áp dụng cho job đang đăng — job mới bắt đầu sạch. Review R8: xoá TRƯỚC khi UI thấy job này
-    # là «đang đăng» (bấm Bỏ qua ngay khi nó vừa hiện không bị mất).
-    _skip_current.clear()
+    # là «đang đăng» (bấm Bỏ qua ngay khi nó vừa hiện không bị mất). 2026-11-30: cờ riêng từng lượt (job, kênh).
+    if _cur_key() is None:
+        _skip_current.clear()
     update_auto_state(
         current_job_id=job_id,
         current_title=title_vi,
@@ -1566,7 +1732,8 @@ def _publish_job_internal(
             )
     except UploadSkipped as e_skip:
         print(f"[auto-publish] ⏭ Đã bỏ qua upload {job_id}: {e_skip}", flush=True)
-        _skip_current.clear()
+        if _cur_key() is None:
+            _skip_current.clear()
         _revert_job_to_done(job_id, "người dùng bỏ qua khi đang đăng")
         _dequeue_job_record(job_id, account_id or None)      # không tự đăng lại — muốn đăng thì xếp lại
         update_auto_state(last_error=None, current_stage="idle", current_job_id=None, progress_percent=0)
@@ -1894,11 +2061,26 @@ def stop_worker():
 
 def request_skip_current_upload() -> dict[str, Any]:
     """«Bỏ qua video đang đăng» (port V2 2026-11-21): báo vòng upload dừng ở đoạn kế tiếp."""
+    return request_skip_upload()
+
+
+def request_skip_upload(job_id: str | None = None, account_id: str | None = None) -> dict[str, Any]:
+    """2026-11-30 (đăng song song): bỏ qua lượt đăng của 1 job (và kênh) — không nêu = MỌI lượt đang đăng."""
+    with _lock:
+        keys = [k for k in _skip_keys if (not job_id or k.split("|", 1)[0] == job_id)
+                and (not account_id or k.split("|", 1)[1] == account_id)]
+        titles = [(_ACTIVE_INFO.get(k) or {}).get("title") or k.split("|", 1)[0] for k in keys]
+    for k in keys:
+        _skip_keys[k].set()
+    if keys:
+        return {"ok": True, "signaled": True, "job_id": keys[0].split("|", 1)[0], "count": len(keys),
+                "title": titles[0], "message": f"Đã yêu cầu bỏ qua {len(keys)} video đang đăng ({', '.join(titles[:3])})"
+                                               " — dừng ở đoạn upload kế tiếp."}
     st = get_auto_state()
     busy, busy_jid = is_any_job_uploading()
     jid = st.get("current_job_id") or busy_jid
     if not jid and not busy:
         return {"ok": False, "error": "không có video nào đang đăng"}
-    _skip_current.set()
+    _skip_current.set()                # lượt đăng ngoài khoá (job, kênh) — tương thích cũ
     return {"ok": True, "signaled": True, "job_id": jid, "title": st.get("current_title"),
             "message": f"Đã yêu cầu bỏ qua «{st.get('current_title') or jid}» — dừng ở đoạn upload kế tiếp."}

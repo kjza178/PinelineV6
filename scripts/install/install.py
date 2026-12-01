@@ -189,6 +189,7 @@ def main():
     config.setdefault("OMNI_PY", "")
     config.setdefault("OMNI_CWD", "")
     config.setdefault("OMNI_MODEL", "splendor1811/omnivoice-vietnamese")
+    config.setdefault("OMNI_MODEL_EN", "k2-fsa/OmniVoice")      # 2026-11-30: lồng tiếng Anh (đa ngôn ngữ)
     config["OMNI_DEVICE"] = "cuda" if gpu else "cpu"
     (ROOT / "pineline.config.json").write_text(
         json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -249,6 +250,7 @@ def main():
         say("  - Cài Ollama cho bước dịch (https://ollama.com), rồi: ollama pull gemma4", YEL)
     say("  - (Tùy chọn) OmniVoice: clone repo OmniVoiceStudio, tạo venv, rồi điền")
     say("    OMNI_PY / OMNI_CWD trong pineline.config.json. Không có cũng chạy được (dùng VieNeu).")
+    say("  - Lồng tiếng ANH cần OmniVoice: chạy scripts\\install_omnivoice.bat (tạo/dùng lại venv, tải model, đọc thử).")
     say(f"  - CHẠY APP:  nháy đúp start.bat   (Linux/macOS: ./start.sh)", GREEN)
     say(f"    (hoặc thủ công: \"{venv_python(main_env)}\" app.py)")
     say("=" * 64)

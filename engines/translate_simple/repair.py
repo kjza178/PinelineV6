@@ -39,7 +39,8 @@ def run(store: ScriptStore, pv: PlanView, flags: dict[int, list[dict]], *, model
             lot = [rows[p] for p in j["pos"]]
             want = {int(r["i"]) for r in lot}
             ch = j.get("ch")
-            system, user = stage_review.build_prompt(lot, j["before"], j["after"], pv, repair_flags=flags, film=ch)
+            system, user = stage_review.build_prompt(lot, j["before"], j["after"], pv, repair_flags=flags, film=ch,
+                                                     lang=getattr(store, "lang", "vi"))
             try:
                 res = stage_review.call_llm(system, user, want, model=model, stop_check=stop_check,
                                             label="[simple-repair]", prefix=ch.text if ch is not None else None,
@@ -53,7 +54,7 @@ def run(store: ScriptStore, pv: PlanView, flags: dict[int, list[dict]], *, model
             stage_review.apply_result(store, rows, j, res, f"repair{rnd}")
         touched = [rows[p] for p in idx]
         post.apply(store, pv.plan, touched)
-        new_flags = validate.validate(rows, pv, cfg.conf_min(), only=set(sent))
+        new_flags = validate.validate(rows, pv, cfg.conf_min(), only=set(sent), lang=getattr(store, "lang", "vi"))
         for i in sent:
             if i not in new_flags:
                 store.note(f"repair{rnd}", i, "hết cờ")

@@ -333,7 +333,10 @@ def _num(v, cast=float):
 
 def _is_upload_lock_active(job_id: str) -> bool:
     """Kiểm tra nhanh xem .upload.lock của job còn thuộc về tiến trình đang sống không."""
-    for lock_path in (_work() / job_id / ".upload.lock", ROOT / "data" / f".upload_{job_id}.lock"):
+    # 2026-11-30: đăng song song → khoá riêng từng kênh (.upload.<kênh>.lock) — xét mọi khoá đăng của job
+    cands = list((_work() / job_id).glob(".upload*.lock")) if (_work() / job_id).is_dir() else []
+    cands += list((ROOT / "data").glob(f".upload_{job_id}*.lock")) if (ROOT / "data").is_dir() else []
+    for lock_path in cands:
         if not lock_path.is_file():
             continue
         try:

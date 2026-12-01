@@ -78,7 +78,7 @@ def get_all_settings():
         "LLM_MODEL": config.get("LLM_MODEL") or "local",
         "TRANSLATE_MODEL": config.get("TRANSLATE_MODEL") or "local",
         "REVIEW_MODEL": config.get("REVIEW_MODEL") or "local",
-        "AGENT_MODEL": config.get("AGENT_MODEL") or "ollama/gemma4:31b-cloud",
+        "AGENT_MODEL": config.get("AGENT_MODEL") or "local",
         "AGENT_FALLBACK_MODEL": config.get("AGENT_FALLBACK_MODEL") or "openclaw",
         "AGENT_BASE_URL": config.get("AGENT_BASE_URL") or "",
         "AGENT_API_KEY": config.get("AGENT_API_KEY") or "",
@@ -486,7 +486,8 @@ def auto_publish_get_config():
     app_on = str(_g("AUTO_PUBLISH") or "").strip().lower() in ("1", "true", "yes", "on")
     cfg = auto_publisher.load_config()
     return {"ok": True, "config": cfg, "instance_on": inst, "app_on": app_on,
-            "effective": bool((inst or app_on) and cfg.get("enabled", True))}
+            "effective": bool((inst or app_on) and cfg.get("enabled", True)),
+            "upload_concurrency": auto_publisher.upload_concurrency()}
 
 
 @router.post("/api/auto-publish/config")
@@ -497,6 +498,13 @@ def auto_publish_save_config(body: dict):
     if "enabled" in b:          # công tắc «Tự đăng» trong app → AUTO_PUBLISH (không cần sửa instances/*.json)
         from core.config import save_config
         save_config({"AUTO_PUBLISH": "1" if b.get("enabled") else None})
+    if "upload_concurrency" in b:   # 2026-11-30: số video đăng cùng lúc (1–4) → YT_UPLOAD_CONCURRENCY
+        from core.config import save_config
+        try:
+            n = max(1, min(int(b.pop("upload_concurrency")), 4))
+        except (TypeError, ValueError):
+            return JSONResponse({"ok": False, "error": "số video đăng cùng lúc phải là 1–4"}, status_code=400)
+        save_config({"YT_UPLOAD_CONCURRENCY": str(n)})
     cfg = auto_publisher.save_config(b)
     return {"ok": True, "config": cfg, "effective": auto_publish_get_config()["effective"]}
 
@@ -531,10 +539,16 @@ def auto_publish_trigger(body: dict):
 
 @router.post("/api/auto-publish/skip-current")
 @router.post("/auto-publish/skip-current")
-def auto_publish_skip_current():
-    """Bỏ qua video đang đăng TRONG server (auto_publisher) — port V2 2026-11-21."""
+async def auto_publish_skip_current(request: Request):
+    """Bỏ qua video đang đăng TRONG server (auto_publisher) — port V2 2026-11-21. 2026-11-30 (đăng song song):
+    body {job_id?, account_id?} → chỉ lượt đó; không body = mọi lượt đang đăng."""
     import agents.auto_publisher as auto_publisher
-    return auto_publisher.request_skip_current_upload()
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001 — không body
+        b = {}
+    b = b if isinstance(b, dict) else {}
+    return auto_publisher.request_skip_upload(str(b.get("job_id") or "") or None, str(b.get("account_id") or "") or None)
 
 
 @router.post("/api/auto-publish/scan")

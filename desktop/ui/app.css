@@ -399,3 +399,4 @@ td.mono{font-family:ui-monospace,monospace;font-size:12px;word-break:break-all}
 #yt-job .row-ctl{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0}
 .lib-fix{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .lib-fix input{flex:1;min-width:280px}
+.pub-active{flex-basis:100%;display:flex;flex-direction:column;gap:4px}

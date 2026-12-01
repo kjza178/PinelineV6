@@ -136,7 +136,9 @@
           <label class="switch"><input type="checkbox" id="pub-auto"><span></span>Tự đăng khi render xong</label>
           <label class="inline">Chế độ <select id="films-privacy"><option value="unlisted">Không công khai</option><option value="private">Riêng tư</option><option value="public">Công khai</option></select></label>
           <label class="inline">Hẹn giờ <select id="pub-sched"><option value="0">Đăng ngay</option><option value="1">Sau 1 giờ</option><option value="2">Sau 2 giờ</option><option value="3">Sau 3 giờ</option><option value="6">Sau 6 giờ</option><option value="12">Sau 12 giờ</option><option value="24">Sau 1 ngày</option></select></label>
+          <label class="inline" title="Số video tải lên YouTube CÙNG LÚC (cả máy): 1 video nhiều kênh hoặc nhiều video 1 kênh. Mỗi kênh có hạn mức riêng của YouTube.">Cùng lúc <select id="pub-conc"><option value="1">1 video</option><option value="2">2 video</option><option value="3">3 video</option><option value="4">4 video</option></select></label>
           <span id="pub-note" class="mut small"></span>
+          <div id="pub-active" class="pub-active small" hidden></div>
         </div>
         <div class="pub-r">
           <button type="button" class="btn sm primary" id="pub-sel" disabled title="Đăng các phim đã tích lên kênh đang chọn">Đăng phim đã chọn</button>
@@ -249,6 +251,8 @@
   <form method="dialog" id="form-new">
     <div class="dlg-head"><h2>Thêm job</h2><span class="grow"></span><button type="button" class="btn ghost" id="new-cancel">Đóng</button></div>
     <div class="seg new-tabs" role="tablist"><label><input type="radio" name="new-tab" value="link" checked>Link</label><label><input type="radio" name="new-tab" value="local">File trên máy</label></div>
+    <div class="row new-row"><label for="new-lang">Dịch sang</label><select id="new-lang"><option value="Tiếng Việt">Tiếng Việt</option><option value="English">English (lồng tiếng Anh — OmniVoice)</option></select>
+      <span class="mut small">tiếng Anh: giọng đọc bằng OmniVoice (VieNeu chỉ đọc tiếng Việt)</span></div>
     <div class="row new-row new-pub"><label for="new-pub">Làm xong tự đăng lên kênh</label><select id="new-pub"><option value="">Không tự đăng</option></select>
       <span class="mut small">đổi sau được (tích job → «Đăng lên kênh…»)</span></div>
     <div id="new-link">

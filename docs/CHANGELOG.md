@@ -7,7 +7,64 @@
   báo «tự dò thấy …» / «chưa thấy». Thông báo lỗi chỉ rõ chỗ điền. `core/machine.hongguo_engine_dir`,
   `agents/hongguo_rpc.engine_dir`. Docs SETUP_MAY_MOI mục Hongguo cập nhật (bỏ Hongguo 1 :8000). **Cần restart server.**
 
+## 2026-11-30
+- **Tiếng Anh — bước lập hồ sơ phim từ ASR:** mẫu JSON riêng cho đích tiếng Anh (tên nhân vật / thuật ngữ bằng tiếng
+  Anh, KHÔNG Hán Việt; không bảng xưng hô) — trước job EN vẫn ra thuật ngữ «Hán Việt» + bảng «ta/ngươi». Hồ sơ đưa vào
+  prompt dịch EN bỏ mọi phần xưng hô kiểu Việt (`pipeline._plan_for_lang`), bỏ phân tích xưng hô + luật cặp xưng hô.
+  Đo thật Keyora (DS): Lin Fan / Su Qing / Elder Wang; Heaven's Ruins, cultivation base, sect competition.
+- **Cài / kiểm OmniVoice cho lồng tiếng Anh:** `scripts\install_omnivoice.bat` (`scripts/install/install_omnivoice.py`):
+  dùng lại môi trường OmniVoice đang chạy (không cài đè) hoặc tạo `..\omnivoice_env` (torch cu128 + omnivoice), tải sẵn
+  model Việt + `k2-fsa/OmniVoice`, đọc thử 1 câu tiếng Anh qua đúng worker Pineline, ghi cấu hình. `check_env`: mục
+  «OmniVoice (python)» (import được không, GPU hay CPU) + «OmniVoice model tiếng Việt / tiếng Anh» (đã tải chưa).
+  `install.py` ghi `OMNI_MODEL_EN` + nhắc chạy script. `docs/SETUP_MAY_MOI.md` mục 3b.
+- **Dịch + lồng tiếng TIẾNG ANH** (mỗi job chọn ở «Thêm job» → «Dịch sang»: Tiếng Việt | English; nhớ lựa chọn).
+  `core/lang.py` (request.target chuẩn hoá «Tiếng Việt» / «English»). Dịch simple: bộ prompt tiếng Anh
+  (`stage_review.SYSTEM_PROMPT_EN` / `REPAIR_PROMPT_EN`, cùng schema JSON — trường `vi` = bản dịch đích), lập hồ sơ nhân
+  vật «Trung → English» (tên nhân vật/thuật ngữ tiếng Anh); bỏ luật riêng tiếng Việt khi EN: kiểm xưng hô, bổ sung cặp
+  xưng hô, gợi ý thành ngữ VI, chuẩn số «10 000». Lồng tiếng: VieNeu chỉ đọc tiếng Việt → job EN tự dùng OmniVoice với
+  `language="English"` + model đa ngôn ngữ `OMNI_MODEL_EN` (mặc định `k2-fsa/OmniVoice`, 600+ ngôn ngữ, clone giọng);
+  kiểm nghe lại (whisper) theo ngôn ngữ đích. Danh sách / chi tiết job có nhãn EN. Đo thật prompt EN qua relay Keyora:
+  deepseek-v4.1-flash và glm-5.3-flash đều 20/20 câu, đúng tên/thuật ngữ. **Chưa thử giọng OmniVoice English trên
+  máy Windows** (cần tải model k2-fsa/OmniVoice). Chưa đổi: dịch tên phim (title_vi) và metadata YouTube vẫn tiếng Việt.
+  **Cần restart server.**
+- **Đăng YouTube song song:** 1 video lên NHIỀU kênh cùng lúc và NHIỀU video lên 1 kênh cùng lúc. Mỗi lượt = cặp
+  (job, kênh): khoá riêng `work/<job>/.upload.<kênh>.lock`; khoá toàn cục thành `YT_UPLOAD_CONCURRENCY` ô (1–4, mặc định
+  2; Phim đã làm → «Cùng lúc»). Hàng đăng chạy tối đa N lượt song song (trước: tuần tự 1 video). Cùng 1 cặp không
+  bao giờ chạy 2 lần; 2 kênh cùng đăng 1 video dài thì chỉ 1 luồng cắt phần. Danh sách «đang đăng» + tiến độ từng
+  lượt qua SSE `auto_publish.state` (không polling), nút «Bỏ qua» riêng từng lượt (`POST /api/auto-publish/skip-current`
+  {job_id?, account_id?}; không body = mọi lượt). Hết hạn mức YouTube → ngừng nhận lượt mới, lượt đang chạy làm nốt.
+- **Đăng tiếp (resume upload):** phiên tải lên của YouTube lưu ở `data/yt_resume/` (theo kênh + file + kích thước +
+  thời điểm sửa). Đứt mạng / restart server / tắt máy → lần đăng sau hỏi YouTube đã nhận bao nhiêu byte rồi tải TIẾP
+  (phiên ≤ 6 ngày); phiên đã xong phía YouTube → nhận luôn video (không đăng trùng); file đổi / phiên hết hạn → tải
+  mới. Lỗi mạng / 5xx tạm thời → tự thử lại đoạn đó (`next_chunk(num_retries=5)`) thay vì bỏ cả video.
+- Test `v5/test_meta_and_thumb` không còn ghi manifest vào `work/` thật (lần chạy sau tưởng đã đăng → hỏng khi chạy
+  riêng). **Cần restart server.**
+
 ## 2026-11-29
+- **«Suy nghĩ» (reasoning_effort) riêng từng nhà cung cấp** (`<ENV>_REASONING_EFFORT`; trang nhà cung cấp + bảng Nâng
+  cao). Đo thật relay Keyora (`docs/design/2026-11-29-keyora-bench.md`): glm-5.3-flash mặc định suy nghĩ dài — 20 câu
+  hết 16384 token, nội dung rỗng; chỉ `reasoning_effort: low` tắt được (thinking disabled / enable_thinking false /
+  none đều không). Dịch vụ không nhận tham số → tự bỏ rồi gửi lại. Bảng cỡ lô × trần output cho cả 2 model.
+- **Trần output (max_tokens) của nhà cung cấp tùy chỉnh chỉnh ngay ở trang nhà cung cấp** (trước chỉ ở bảng Nâng cao).
+  Kiểm thực tế với relay Keyora (user): 8192 là trần Pineline tự gửi (`<ENV>_MAX_TOKENS`, mặc định 8192), không phải của
+  relay — DS/GLM 16384 qua 150/150 câu. Nâng trần → lô tự to theo ((trần − 600) ÷ 90 câu). Phản hồi rác rất ngắn
+  (< 1500 ký tự) không bị coi là «cụt» nên không chia đôi lô oan.
+- **Giới hạn riêng từng nhà cung cấp AI** (dịch vụ trung gian giới hạn in/out, vd Keyora/DS-flash: lô 100 ổn, 150+ cụt):
+  Cài đặt → AI → «Lô tối đa (câu)» (`<ENV>_LOT_MAX`) và «Trần input (token)» (`<ENV>_MAX_INPUT_TOKENS`, phim dài tự chia
+  chương cho vừa); có ở bảng Nâng cao (mọi nhà) và trang nhà cung cấp tùy chỉnh. Không ghi cứng theo tên model, không
+  tách pipeline (cùng stage_review). Lô bị CỤT (JSON dở) chia đôi chạy lại ngay (tối đa 2 lần) thay vì đợi lượt thử lại
+  cuối. Cỡ lô mặc định vẫn ≤ (trần output − 600) ÷ `SIMPLE_OUT_TOKENS_PER_LINE` (90) → trần 8192 ≈ 84 câu/lô.
+- **Bỏ hẳn phần 9router còn sót:** cấu hình mẫu không còn đặt model mặc định `ollama/…-cloud` (máy mới dùng mẫu sẽ bị
+  chặn model) → `local`; trang cài đặt cũ mặc định Trợ lý `local`; bỏ khoá `CLOUD_LLM_*`, hàm
+  `machine.cloud_llm_base_url`, hướng dẫn 9router trong `docs/SETUP_MAY_MOI.md`. Giữ bước chặn: cấu hình cũ còn model
+  `ollama/…-cloud` vẫn tự chạy bằng AI trên máy / báo đổi model.
+- **`pineline.config.json` thôi nằm trong git** (đã có trong .gitignore nhưng vẫn bị theo dõi từ commit đầu): mỗi lần
+  repo sửa bản mẫu thì `git pull` trên máy thật báo «local changes would be overwritten», và có nguy cơ commit nhầm
+  API key lên repo public. Nay là file RIÊNG của máy (mẫu: `config/pineline.config.example.json`,
+  `config/pineline.config.rtx5060ti.json`). 2 test `test_chatgpt_route` dùng file cấu hình tạm thay vì file của repo.
+- **Job xong ngoài hàng chờ («Chạy tự động», «Chạy», làm lại 1 bước) tự đăng lên kênh đã gán** — hook ghi manifest
+  (`server._publish_on_done_hook`); trước chỉ runner hàng chờ + ghép Full nền làm việc này. Xoá job gỡ luôn bản ghi
+  hàng đăng YouTube của job (+ part). **Cần restart server.** (`docs/fixes/2026-11-29-bughunt-dot3.md`, mục cuối)
 - **Soát lại sau sửa đợt 2–3** (4 subagent; `docs/fixes/2026-11-29-bughunt-dot3.md` mục «Soát lại»). **Cần restart server
   + sidecar.** Dừng rồi Chạy lại: lượt mới đợi lượt cũ thoát hẳn, không còn chạy chồng / mất Dừng; không xoá được job
   đang chạy, vừa Dừng, đang ghép Full hay part đang bận; «Chạy» phim ≥ 3 h đi đường tự chia part; job xong ngoài hàng

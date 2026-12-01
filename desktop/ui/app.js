@@ -105,8 +105,8 @@ function rowHtml(j) {
   // tên bộ (hợp tập Bilibili): bản Việt nếu đã dịch, cắt 1 dòng — đủ tên (kèm bản gốc) khi rê chuột
   const gTip = j.group_title_orig && j.group_title_orig !== j.group_title ? `${j.group_title}\n${j.group_title_orig}` : j.group_title;
   // 2026-11-21: kênh YouTube tự đăng khi xong / đã đăng
-  const pub = j.yt_url ? '<span class="q pub">✓ đã đăng YouTube</span>'
-    : (j.publish_to ? `<span class="q pub" title="Render xong tự đăng lên kênh này">▶ YT: ${esc(j.publish_to)}</span>` : "");
+  const pub = (j.lang === "en" ? '<span class="q" title="Dịch + lồng tiếng tiếng Anh">EN</span>' : "") + (j.yt_url ? '<span class="q pub">✓ đã đăng YouTube</span>'
+    : (j.publish_to ? `<span class="q pub" title="Render xong tự đăng lên kênh này">▶ YT: ${esc(j.publish_to)}</span>` : ""));
   const grp = j.group_title ? `<span class="grp" title="Bộ: ${esc(gTip)}"><span class="grp-name">${esc(j.group_title)}</span>${j.group_index ? ` · tập ${esc(j.group_index)}${j.group_total ? "/" + esc(j.group_total) : ""}` : ""}</span>` : "";
   const note = j.status === "held" ? `${j.held_at || ""} ${j.hold_reason || ""}`.trim()
     : j.status === "failed" ? `Lỗi ở ${STAGE_VI[j.failed_stage] || j.failed_stage || "?"}${j.error ? ": " + j.error : ""}` : (j.cur_text || (queue.current === j.job_id && queue.phase ? queue.phase : "") || (j.stop_note ? "Đã dừng: " + j.stop_note : ""));
@@ -301,7 +301,7 @@ function paintDetail(err) {
   const held = j.status === "held";
   $("#d-top").innerHTML = `
     <div class="d-head"><h2 title="${esc(j.job_id)}">${esc(j.title)}</h2><button class="btn ghost sm" data-act="close" title="Đóng">✕</button></div>
-    <div class="d-id">${badge(j.status)}${inQueue(j.job_id) ? '<span class="tag info">trong hàng chờ</span>' : ""}<span>${esc(j.job_id)}</span></div>
+    <div class="d-id">${badge(j.status)}${j.lang === "en" ? '<span class="tag info" title="Dịch + lồng tiếng tiếng Anh (OmniVoice)">EN</span>' : ""}${inQueue(j.job_id) ? '<span class="tag info">trong hàng chờ</span>' : ""}<span>${esc(j.job_id)}</span></div>
     ${running && j.cur_text ? `<div class="sub">${esc(j.cur_text)}</div>` : ""}
     ${held ? `<div class="hold"><b>Đang tạm dừng${j.held_at ? ` ở bước ${esc(j.held_at)}` : ""}</b><br>${esc(j.hold_reason || "")}</div>` : ""}
     ${err ? `<div class="err">Không đọc được chi tiết: ${esc(err)}</div>` : ""}
@@ -817,7 +817,7 @@ async function newCreate(btn) {
   const parts = newSel(); if (!parts.length) return;
   return act(btn, "", async () => {
     btn.textContent = "Đang tạo…";
-    const r = await api("POST", "/api/v6/jobs/from-link", { url: newPrev.url, parts: parts.map((p) => ({ url: p.url, title: p.title, index: p.index, total: p.total })), group_title: newPrev.title });
+    const r = await api("POST", "/api/v6/jobs/from-link", { url: newPrev.url, parts: parts.map((p) => ({ url: p.url, title: p.title, index: p.index, total: p.total })), group_title: newPrev.title, target: newLang() });
     const pub = await newAssignPub(r.job_ids);
     $("#dlg-new").close(); $("#new-src").value = ""; newReset();
     say(`Đã tạo ${r.count} job${r.skipped?.length ? ` · bỏ qua ${r.skipped.length} tập đã có` : ""}${pub}`);
@@ -825,6 +825,13 @@ async function newCreate(btn) {
 }
 $("#new-src").addEventListener("input", newReset);
 
+// 2026-11-30: ngôn ngữ đích của job (Tiếng Việt | English) — nhớ lựa chọn lần trước
+function newLang() {
+  const v = $("#new-lang")?.value || "Tiếng Việt";
+  try { localStorage.setItem("pl_new_lang", v); } catch (e) { /* trình duyệt chặn lưu → chỉ không nhớ */ }
+  return v;
+}
+try { const v = localStorage.getItem("pl_new_lang"); if (v && $("#new-lang")) $("#new-lang").value = v; } catch (e) { /* bỏ qua */ }
 // ── File trên máy: chọn file / thư mục (hộp chọn của Windows qua server) → /api/jobs/local-batch ──
 let newPaths = [];
 function newTab(t) {
@@ -855,7 +862,7 @@ $("#new-local-ok").addEventListener("click", (e) => {
   act(e.currentTarget, "", async () => {
     e.currentTarget.textContent = "Đang tạo job (chép / đọc file)…";
     try {
-      const r = await api("POST", "/api/jobs/local-batch", { paths: newPaths, move: $("#new-move").checked });
+      const r = await api("POST", "/api/jobs/local-batch", { paths: newPaths, move: $("#new-move").checked, target: newLang() });
       const n = (r.job_ids || []).length, errs = r.errors || [];
       if (!n) throw new Error(errs[0] || "không tạo được job nào");
       const pub = await newAssignPub(r.job_ids);
@@ -1249,7 +1256,10 @@ function aiProviderRow(p) {
     + `${p.has_key ? '<label class="row small"><input type="checkbox" class="ai-clear"> Xoá key</label>' : ""}</td>`
     + `<td><input class="ai-base" value="${esc(p.base_url)}" placeholder="${esc(p.default_base)}" spellcheck="false">`
     + `<label class="row small" title="max_tokens tối đa mỗi lần gọi (${esc(p.max_tokens_key)}). Lô dịch tự thu nhỏ cho vừa (~90 token/câu). Chỉ nâng khi model hỗ trợ — quá trần model, nhà cung cấp trả lỗi 400.">Trần output <input class="ai-maxtok" inputmode="numeric" size="7" value="${esc(p.max_tokens)}" placeholder="${esc(p.max_tokens_default)}"> token</label>`
-    + `<label class="row small" title="Số lô dịch gửi CÙNG LÚC (${esc(p.concurrency_key)}). Cỡ lô tự tính = số câu ÷ số này (40–200 câu, không vượt trần output) để cả phim xong trong ~1 đợt.">Song song <input class="ai-conc" inputmode="numeric" size="4" value="${esc(p.concurrency)}" placeholder="${esc(p.concurrency_default)}"> request</label></td>`
+    + `<label class="row small" title="Số lô dịch gửi CÙNG LÚC (${esc(p.concurrency_key)}). Cỡ lô tự tính = số câu ÷ số này (40–200 câu, không vượt trần output) để cả phim xong trong ~1 đợt.">Song song <input class="ai-conc" inputmode="numeric" size="4" value="${esc(p.concurrency)}" placeholder="${esc(p.concurrency_default)}"> request</label>`
+    + `<label class="row small" title="Số câu TỐI ĐA mỗi lô (${esc(p.lot_max_key)}) — cho dịch vụ giới hạn output (lô to bị cụt). Trống = tự tính theo trần output.">Lô tối đa <input class="ai-lotmax" inputmode="numeric" size="5" value="${esc(p.lot_max ?? "")}" placeholder="tự"> câu</label>`
+    + `<label class="row small" title="Độ dài prompt TỐI ĐA dịch vụ nhận (${esc(p.in_cap_key)}) — phim dài tự chia chương cho vừa. Trống = không giới hạn riêng.">Trần input <input class="ai-incap" inputmode="numeric" size="7" value="${esc(p.in_cap ?? "")}" placeholder="—"> token</label>`
+    + `<label class="row small" title="reasoning_effort (${esc(p.reasoning_key)}). Model «suy nghĩ» dài đốt hết trần output → low.">Suy nghĩ <input class="ai-reason" size="7" value="${esc(p.reasoning_effort || "")}" placeholder="mặc định"></label></td>`
     + `<td><button type="button" class="btn sm" data-ai="models" title="Hỏi ${esc(p.label)} (GET /models) các model key này dùng được — cũng là cách kiểm tra key">Lấy danh sách model</button>`
     + `<div class="small ai-res ${p.models.length ? "mut" : ""}">${p.models.length ? `${p.models.length} model đã lấy` : ""}</div></td></tr>`;
 }
@@ -1296,6 +1306,10 @@ function aiCollect() {
     if (base !== p.base_url) pc.base_url = base;
     const mt = tr.querySelector(".ai-maxtok")?.value.trim() ?? "";
     if (mt !== String(p.max_tokens)) pc.max_tokens = mt;
+    for (const [cls, fld] of [[".ai-lotmax", "lot_max"], [".ai-incap", "in_cap"], [".ai-reason", "reasoning_effort"]]) {
+      const v = tr.querySelector(cls)?.value.trim() ?? "";
+      if (v !== String(p[fld] ?? "")) pc[fld] = v;
+    }
     const cc = tr.querySelector(".ai-conc")?.value.trim() ?? "";
     if (cc !== String(p.concurrency)) pc.concurrency = cc;
     if (Object.keys(pc).length) providers[p.name] = pc;
@@ -1470,6 +1484,11 @@ function paintAISimple() {
           <div class="ctl"><input id="prov-base" spellcheck="false" value="${esc(pr?.base_url || "")}"></div></div>
         <div class="field"><div class="lbl"><b>Model dùng để dịch</b><span>${ms.length ? `${ms.length} model lấy từ dịch vụ — gõ để tìm.` : "Bấm «Kiểm tra» để lấy danh sách, hoặc gõ tên model."} Dạng <code>${esc(p.id)}/tên-model</code>.</span></div>
           <div class="ctl"><input id="prov-model" list="dl-cmodels" spellcheck="false" value="${esc(curM)}" placeholder="${esc(p.id)}/…"><datalist id="dl-cmodels">${ms.map((m) => `<option value="${esc(m)}">`).join("")}</datalist></div></div>
+        <div class="field"><div class="lbl"><b>Giới hạn của dịch vụ</b><span>Trần output mặc định 8192 do Pineline đặt — dịch vụ cho nhiều hơn thì nâng (lô tự to theo). Lô bị cụt → giảm «Lô tối đa». Trống = mặc định.</span></div>
+          <div class="ctl"><div class="row-ctl"><label class="inline" title="max_tokens gửi mỗi lần gọi (${esc(pr?.max_tokens_key || "")}). Mặc định 8192 là trần do Pineline đặt, KHÔNG phải của dịch vụ — dịch vụ cho nhiều hơn (vd 16384) thì nâng lên, lô tự to theo.">Trần output <input id="prov-maxtok" inputmode="numeric" size="6" value="${esc(pr?.max_tokens ?? "")}" placeholder="8192"> token</label>
+          <label class="inline">Lô tối đa <input id="prov-lotmax" inputmode="numeric" size="5" value="${esc(pr?.lot_max ?? "")}" placeholder="tự"> câu</label>
+          <label class="inline">Trần input <input id="prov-incap" inputmode="numeric" size="7" value="${esc(pr?.in_cap ?? "")}" placeholder="—"> token</label>
+          <label class="inline" title="reasoning_effort gửi kèm mỗi lần gọi (${esc(pr?.reasoning_key || "")}). Model hay «suy nghĩ» dài (vd GLM) đốt hết trần output vào phần suy nghĩ → chọn «low».">Suy nghĩ <select id="prov-reason">${[["", "mặc định"], ["low", "low (ít)"], ["none", "none"], ["minimal", "minimal"], ["medium", "medium"], ["high", "high"]].map(([v, t]) => `<option value="${v}"${(pr?.reasoning_effort || "") === v ? " selected" : ""}>${t}</option>`).join("")}</select></label></div></div></div>
         <div class="actions"><span class="grow"></span><button type="button" class="btn sm danger" id="prov-del">Xoá nhà cung cấp này</button></div>`;
     }
   } else if (p.id === "aurora") {
@@ -1598,6 +1617,10 @@ async function provSaveKey() {
   if (speed && pr && String(pr.concurrency) !== speed) pc.concurrency = speed;
   const base = $("#prov-base")?.value.trim();
   if (pr?.custom && base && base !== pr.base_url) pc.base_url = base;
+  for (const [id, fld] of [["#prov-maxtok", "max_tokens"], ["#prov-lotmax", "lot_max"], ["#prov-incap", "in_cap"], ["#prov-reason", "reasoning_effort"]]) {
+    const el = $(id);
+    if (el && el.value.trim() !== String(pr?.[fld] ?? "")) pc[fld] = el.value.trim();
+  }
   if (Object.keys(pc).length) ai = await api("POST", "/api/v6/ai", { providers: { [aiPick]: pc } });
 }
 async function provTest(btn) {
@@ -1755,6 +1778,8 @@ async function loadPubCfg() {
     $("#pub-sched").value = String(Math.round(Number(pubCfg.schedule_hours) || 0));
     // 2026-11-27: công tắc luôn bật/tắt được (lưu AUTO_PUBLISH) — trước bị khoá theo cờ instance
     $("#pub-auto").checked = !!r.effective;
+    if (r.upload_concurrency) $("#pub-conc").value = String(r.upload_concurrency);
+    api("GET", "/api/auto-publish/state").then(paintPubActive, (e) => console.warn("trạng thái đăng:", e.message));
     $("#pub-auto").disabled = false;
     const star = (ytAcc?.accounts || []).find((a) => a.default);
     $("#pub-note").textContent = r.effective
@@ -2359,6 +2384,7 @@ function connect() {
     } catch (_) { /* event không có text */ }
   });
   es.addEventListener("series.conflict", () => loadConflicts());
+  es.addEventListener("auto_publish.state", (e) => paintPubActive(JSON.parse(e.data)));   // đăng YouTube song song
   // E8: cấu hình đổi ở nơi khác (tab khác, Trợ lý AI, films_ui) → làm mới phần đang hiện phụ thuộc cấu hình
   es.addEventListener("config.changed", () => { if (curView === "films") loadPubCfg(); });
   es.addEventListener("test_channel.changed", (e) => {      // đăng nhập kênh test xong (callback Google)
@@ -2540,6 +2566,22 @@ $("#films-status").addEventListener("change", loadFilms);
 $("#films-block").addEventListener("change", loadFilms);
 $("#films-hide-gone").addEventListener("change", loadFilms);
 ["#pub-auto", "#films-privacy", "#pub-sched"].forEach((sel) => $(sel).addEventListener("change", savePubCfg));
+$("#pub-conc").addEventListener("change", async (e) => {
+  try { await api("POST", "/api/auto-publish/config", { upload_concurrency: Number(e.target.value) }); say(`Đăng tối đa ${e.target.value} video cùng lúc`); }
+  catch (err) { say("Không lưu được: " + err.message, "err"); }
+});
+// 2026-11-30: danh sách video ĐANG đăng (song song) + bỏ qua từng video
+function paintPubActive(st) {
+  const box = $("#pub-active"); if (!box) return;
+  const act = (st && st.active_uploads) || [];
+  box.hidden = !act.length;
+  box.innerHTML = act.map((a) => `<div class="row-ctl"><span class="grow">▲ ${esc(a.title || a.job_id)} → <b>${esc((ytAcc?.accounts || []).find((x) => x.id === a.account_id)?.title || a.account_id || "?")}</b> · ${esc(a.stage || "")} ${a.progress ? a.progress + "%" : ""}</span>`
+    + `<button type="button" class="btn sm ghost" data-skip-job="${esc(a.job_id)}" data-skip-acc="${esc(a.account_id || "")}">Bỏ qua</button></div>`).join("");
+}
+$("#pub-active").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-skip-job]"); if (!b) return;
+  act(b, "Đã yêu cầu bỏ qua video này", () => api("POST", "/api/auto-publish/skip-current", { job_id: b.dataset.skipJob, account_id: b.dataset.skipAcc }));
+});
 $("#pub-skip").addEventListener("click", (e) => {
   if (!confirm("Bỏ qua video đang tải lên YouTube?")) return;
   // 2026-11-27: huỷ upload TRONG server (auto_publisher) — trước chỉ gọi yt_uploader cũ nên không dừng được

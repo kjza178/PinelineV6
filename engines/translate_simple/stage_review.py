@@ -71,6 +71,46 @@ REPAIR_PROMPT = (
 )
 
 
+# 2026-11-30: ngôn ngữ đích TIẾNG ANH (core/lang). Cùng schema JSON (trường "vi" = bản dịch đích, "nhap" = bản đang có)
+# để parse / store / validate dùng chung. Không có quy tắc xưng hô kiểu Việt; tên theo bảng NHÂN VẬT (cột VI = tên đích).
+SYSTEM_PROMPT_EN = (
+    "You are a dubbing script editor for Chinese → ENGLISH film dubbing. For EACH line in the LIST, return the FINAL "
+    "English line to be voiced.\n"
+    "Each line has: i; zh = original line (ASR, may mishear homophones); nhap = current English draft (may be wrong or "
+    "empty); sec = duration in seconds; dich=true = no translation yet, translate from zh; khoa=true = edited by a "
+    "human → return nhap unchanged.\n"
+    "Priorities:\n"
+    "1. MEANING: fix drafts that are wrong vs zh (swapped subject, reversed meaning, word-by-word nonsense). A draft "
+    "that is correct and natural → KEEP it, do not rewrite for style.\n"
+    "2. SPEAKERS: identify speaker (spk) and listener (to) from context, scene and characters present. Monologue / "
+    "crowd → to=\"*\". Unknown → spk=\"?\" with low conf.\n"
+    "3. NAMES / TERMS: use EXACTLY the target names in the CHARACTER / TERM tables (column VI = the English name); "
+    "never invent another romanization, never translate a name's meaning.\n"
+    "4. IDIOMS / SLANG: translate the MEANING into natural English, never word-by-word.\n"
+    "5. STYLE: natural spoken dialogue like a professional English dub, concise, fitting the genre; about 2.5–3 "
+    "words per second of sec so it fits the timing; Arabic numerals (万=10,000, 亿=100 million); no added plot, no "
+    "explanations.\n"
+    "Return ONLY one JSON object:\n"
+    "{\"lines\":[{\"i\":<int>,\"vi\":\"<final English line>\",\"spk\":\"<speaker name | ?>\",\"to\":\"<listener "
+    "name | * | ?>\",\"conf\":<0..1 = confidence in spk/to>,\"sua\":\"<ONLY when vi differs from nhap: short reason "
+    "≤12 words>\"}]}\n"
+    "Include EVERY i of the LIST (also unchanged ones), in order, no i outside the LIST, never return CONTEXT lines. "
+    "No markdown, no comments."
+)
+
+REPAIR_PROMPT_EN = (
+    "You are a dubbing script editor for Chinese → ENGLISH film dubbing. The lines in the LIST were flagged by a "
+    "CHECKER (field loi). Fix EXACTLY that problem, keep what is already right:\n"
+    "- name: missing/wrong character name → use the exact English name from the table; if the line deliberately "
+    "uses a title (Master, Senior…) or a pronoun instead of the name, keep it and set \"ok\":true.\n"
+    "- empty: no translation yet → translate from zh.\n"
+    "- cjk: Chinese characters left → translate everything into English.\n"
+    "Return ONLY JSON: {\"lines\":[{\"i\":<int>,\"vi\":\"…\",\"spk\":\"…\",\"to\":\"…\",\"conf\":<0..1>,"
+    "\"ok\":<true if the current line is confirmed correct>,\"sua\":\"<ONLY when vi changed: what was fixed, ≤12 "
+    "words>\"}]} — every i in the LIST, no markdown."
+)
+
+
 # ---------------------------------------------------------------------------- parse
 def _decode(text: str | None):
     """Bóc JSON từ phản hồi. Ném BadOutput khi rỗng / cụt / fence mở / JSON hỏng."""
@@ -194,7 +234,7 @@ def _ctx_line(r: dict, key: str) -> str:
 
 
 def build_prompt(rows: list[dict], before: list[dict], after: list[dict], pv: PlanView, *,
-                 repair_flags: dict[int, list[dict]] | None = None, film=None) -> tuple[str, str]:
+                 repair_flags: dict[int, list[dict]] | None = None, film=None, lang: str = "vi") -> tuple[str, str]:
     """(system, user) cho 1 lô. repair_flags → prompt vá (REPAIR_PROMPT + trường loi).
     film (film_context.Chapter): chế độ full / chương — cả phim (hoặc chương) + plan đã ở phần đầu
     (call_llm(prefix=chapter.text)); ở đây chỉ còn khối «trọng tâm của lô» để model chú ý đúng chỗ."""
@@ -205,7 +245,7 @@ def build_prompt(rows: list[dict], before: list[dict], after: list[dict], pv: Pl
         head = (f"LÔ NÀY: câu {min(idx)}→{max(idx)} — hồ sơ phim và {where} ở tin nhắn trước." if idx else "")
         focus = head + ("\nTRỌNG TÂM CỦA LÔ:\n" + focus if focus else "")
     parts = [focus]
-    hints = lexicon.hints_for([r.get("zh") or "" for r in rows], pv.plan)
+    hints = lexicon.hints_for([r.get("zh") or "" for r in rows], pv.plan) if lang != "en" else []   # gợi ý tiếng Việt
     if hints:
         parts.append("GỢI Ý THÀNH NGỮ / LÓNG (có trong lô):\n" + "\n".join(lexicon.hint_lines(hints)))
     if before:
@@ -227,7 +267,11 @@ def build_prompt(rows: list[dict], before: list[dict], after: list[dict], pv: Pl
     parts.append("DANH SÁCH (JSON):\n" + json.dumps(payload, ensure_ascii=False))
     if after:
         parts.append("NGỮ CẢNH SAU (chỉ đọc · i | zh | nháp):\n" + "\n".join(_ctx_line(r, "vi") for r in after))
-    return (REPAIR_PROMPT if repair_flags is not None else SYSTEM_PROMPT), "\n\n".join(p for p in parts if p)
+    if lang == "en":
+        system = REPAIR_PROMPT_EN if repair_flags is not None else SYSTEM_PROMPT_EN
+    else:
+        system = REPAIR_PROMPT if repair_flags is not None else SYSTEM_PROMPT
+    return system, "\n\n".join(p for p in parts if p)
 
 
 # ---------------------------------------------------------------------------- gọi LLM
@@ -451,6 +495,17 @@ def apply_result(store: ScriptStore, rows: list[dict], job: dict, res: dict[int,
     return n_ok
 
 
+def _is_truncated(e: BaseException) -> bool:
+    """Phản hồi bị cắt cụt (model hết trần output giữa chừng) — không phải JSON sai kiểu khác."""
+    low = str(e).lower()
+    if not (isinstance(e, BadOutput) and ("cụt" in low or "fence mở" in low)):
+        return False
+    # phản hồi rác RẤT NGẮN (vd 8 token) không phải bị cắt vì trần output → không chia lô (thử lại như lỗi thường)
+    import re as _re
+    m = _re.search(r"len=(\d+)", low)
+    return not m or int(m.group(1)) >= 1500
+
+
 def run(store: ScriptStore, pv: PlanView, *, model: str | None, stop_check=None, progress=None,
         rereview: bool = False, pair_sink: list | None = None, batch: int | None = None,
         film="auto") -> dict:
@@ -485,13 +540,29 @@ def run(store: ScriptStore, pv: PlanView, *, model: str | None, stop_check=None,
         lot = [rows[p] for p in job["pos"]]
         want = {int(r["i"]) for r in lot}
         ch = job.get("ch")
-        system, user = build_prompt(lot, job["before"], job["after"], pv, film=ch)
+        system, user = build_prompt(lot, job["before"], job["after"], pv, film=ch, lang=getattr(store, "lang", "vi"))
         try:
             res = call_llm(system, user, want, model=model, stop_check=stop_check, label="[simple-review]",
                            pair_sink=pair_sink, prefix=ch.text if ch is not None else None)
         except Exception as e:  # noqa: BLE001
             if "stopped by user" in str(e).lower():
                 raise
+            # 2026-11-29: lô bị CỤT (vượt trần output của dịch vụ — JSON dở / fence mở) → chia đôi chạy lại NGAY
+            # (trước: đợi lượt thử lại cuối, tuần tự). Tối đa 2 lần chia (lô ¼) để không lặp vô hạn.
+            if _is_truncated(e) and len(job["pos"]) >= 8 and job.get("split", 0) < 2:
+                half = (len(job["pos"]) + 1) // 2
+                subs = _fc.make_jobs(rows, list(job["pos"]), half, ctx, film)
+                print(f"[simple-review] lô {job['k']} ({len(job['pos'])} câu) bị cụt — chia {len(subs)} lô ≤{half}",
+                      flush=True)
+                tot = 0
+                for sj in subs:
+                    sj["split"] = job.get("split", 0) + 1
+                    sj["k"] = f"{job['k']}.{sj['k']}"
+                    n_sub = _do(sj, step)
+                    if n_sub < 0:
+                        return -1
+                    tot += n_sub
+                return tot
             with lock:
                 for r in lot:
                     store.note(step, r.get("i"), f"lô lỗi: {str(e)[:160]}")
