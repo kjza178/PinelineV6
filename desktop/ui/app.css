@@ -404,3 +404,5 @@ td.mono{font-family:ui-monospace,monospace;font-size:12px;word-break:break-all}
 /* 2026-12-01: ô API key — type="text" che bằng CSS để trình duyệt không tự điền mật khẩu đã lưu (ghi đè key đúng). */
 input.secret { -webkit-text-security: disc; text-security: disc; font-family: ui-monospace, monospace; letter-spacing: .05em; }
 input.secret:placeholder-shown { -webkit-text-security: none; text-security: none; font-family: inherit; letter-spacing: normal; }
+/* 2026-12-01: danh sách model của nhà cung cấp tùy chỉnh (thay datalist chỉ gợi ý model khớp chữ đang gõ) */
+.field .ctl select.model-pick{display:block;width:100%;margin-bottom:6px}

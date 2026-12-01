@@ -1,6 +1,9 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **«Model dùng để dịch» (nhà cung cấp tùy chỉnh) báo N model nhưng thả xuống chỉ thấy 1**: ô cũ là datalist — đã có chữ
+  thì trình duyệt chỉ gợi ý model khớp chữ đó. Nay danh sách chọn thật liệt kê đủ model dịch vụ trả về; ô gõ tay giữ cho
+  model ngoài danh sách. **Ctrl+F5 trang.**
 - **API key nhà cung cấp «Kiểm tra» OK nhưng bấm Lưu xong lại báo 401 sai key**: các ô key là `type="password"` →
   Chrome / WebView2 tự điền MẬT KHẨU đã lưu cho 127.0.0.1 vào các ô key (kể cả ô ẩn của bảng nhà cung cấp), bỏ qua
   `autocomplete="off"`; nút Lưu gom ô key không trống → ghi đè key đúng bằng mật khẩu cũ. Nay ô key là `type="text"` che

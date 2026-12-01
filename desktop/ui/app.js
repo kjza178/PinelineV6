@@ -86,6 +86,14 @@ function typedKey(el) {
   return el.value.trim();
 }
 
+// 2026-12-01: «Model dùng để dịch» — trước là datalist: ô đã có chữ thì trình duyệt chỉ gợi ý model KHỚP chữ đó (2 model
+// mà chỉ thấy 1). Nay danh sách chọn thật (#prov-model-pick) điền vào ô gõ #prov-model (nguồn duy nhất khi lưu).
+document.addEventListener("change", (e) => {
+  if (e.target.id !== "prov-model-pick") return;
+  const inp = $("#prov-model");
+  if (inp && e.target.value) inp.value = e.target.value;
+});
+
 // Gộp nhịp: nhiều lời gọi trong `ms` → chạy 1 lần cuối (không dùng vòng hẹn giờ lặp).
 function debounce(fn, ms) {
   let t = null;
@@ -1491,8 +1499,9 @@ function paintAISimple() {
       const curM = (review.effective || "").startsWith(p.id + "/") ? review.effective : "";
       detail += `<div class="field"><div class="lbl"><b>Địa chỉ API</b><span>Đổi nếu dịch vụ đổi địa chỉ.</span></div>
           <div class="ctl"><input id="prov-base" spellcheck="false" value="${esc(pr?.base_url || "")}"></div></div>
-        <div class="field"><div class="lbl"><b>Model dùng để dịch</b><span>${ms.length ? `${ms.length} model lấy từ dịch vụ — gõ để tìm.` : "Bấm «Kiểm tra» để lấy danh sách, hoặc gõ tên model."} Dạng <code>${esc(p.id)}/tên-model</code>.</span></div>
-          <div class="ctl"><input id="prov-model" list="dl-cmodels" spellcheck="false" value="${esc(curM)}" placeholder="${esc(p.id)}/…"><datalist id="dl-cmodels">${ms.map((m) => `<option value="${esc(m)}">`).join("")}</datalist></div></div>
+        <div class="field"><div class="lbl"><b>Model dùng để dịch</b><span>${ms.length ? `${ms.length} model lấy từ dịch vụ — chọn trong danh sách, hoặc gõ tên khác.` : "Bấm «Kiểm tra» để lấy danh sách, hoặc gõ tên model."} Dạng <code>${esc(p.id)}/tên-model</code>.</span></div>
+          <div class="ctl">${ms.length ? `<select id="prov-model-pick" class="model-pick">${[...new Set([curM, ...ms].filter(Boolean))].map((m) => `<option value="${esc(m)}"${m === curM ? " selected" : ""}>${esc(m)}</option>`).join("")}${curM ? "" : `<option value="" selected>— chọn model —</option>`}</select>` : ""}
+            <input id="prov-model" spellcheck="false" value="${esc(curM)}" placeholder="${ms.length ? "hoặc gõ tên model khác" : `${esc(p.id)}/…`}"></div></div>
         <div class="field"><div class="lbl"><b>Giới hạn của dịch vụ</b><span>Trần output mặc định 8192 do Pineline đặt — dịch vụ cho nhiều hơn thì nâng (lô tự to theo). Lô bị cụt → giảm «Lô tối đa». Trống = mặc định.</span></div>
           <div class="ctl"><div class="row-ctl"><label class="inline" title="max_tokens gửi mỗi lần gọi (${esc(pr?.max_tokens_key || "")}). Mặc định 8192 là trần do Pineline đặt, KHÔNG phải của dịch vụ — dịch vụ cho nhiều hơn (vd 16384) thì nâng lên, lô tự to theo.">Trần output <input id="prov-maxtok" inputmode="numeric" size="6" value="${esc(pr?.max_tokens ?? "")}" placeholder="8192"> token</label>
           <label class="inline">Lô tối đa <input id="prov-lotmax" inputmode="numeric" size="5" value="${esc(pr?.lot_max ?? "")}" placeholder="tự"> câu</label>
@@ -1645,6 +1654,8 @@ async function provTest(btn) {
       const keep = $("#prov-model")?.value.trim();
       paintAISimple();
       const mi = $("#prov-model"); if (mi && !keep && r.suggested) mi.value = r.suggested; else if (mi && keep) mi.value = keep;
+      const pk = $("#prov-model-pick");     // danh sách chọn khớp với ô gõ (nếu model có trong danh sách)
+      if (pk && mi && [...pk.options].some((o) => o.value === mi.value)) pk.value = mi.value;
       $("#prov-status").innerHTML = `<span class="ok">✓ Kết nối được — ${r.models.length} model. Chọn model ở ô «Model dùng để dịch».</span>`;
       return;
     }
