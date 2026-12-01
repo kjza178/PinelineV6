@@ -2185,7 +2185,13 @@ $("#disk-block").addEventListener("change", paintDisk);
 let testName = null, testCh = null;
 function testPaint() {
   const it = (disk?.items || []).find((x) => x.name === testName);
-  if (!it) return;
+  // 2026-12-01: mở không kèm phim = chỉ quản lý tài khoản kênh test (nút «Kênh test»)
+  for (const id of ["test-st-wrap", "test-autodel-wrap", "test-mark-wrap", "test-run"]) { const el = $("#" + id); if (el) el.hidden = !it; }
+  if (!it) {
+    $("#test-title").textContent = "Tài khoản kênh test"; $("#test-name").textContent = "Thêm / đăng nhập tài khoản YouTube dùng để test bản quyền (kênh phụ, không phải kênh đăng phim).";
+    $("#test-reason").hidden = true; $("#test-link").hidden = true; $("#test-recheck").hidden = true;
+    return;
+  }
   const b = it.block || {}, [t, c] = LIB_BLOCK[b.status] || [b.status || "Chưa test", ""];
   $("#test-title").textContent = it.title_vi ? `${it.title} — ${it.title_vi}` : it.title;
   $("#test-name").textContent = "Thư mục: " + (it.folder || it.path || it.name);
@@ -2323,9 +2329,19 @@ $("#test-mark").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-mark]"); if (!b) return;
   act(b, "Đã lưu kết quả", async () => { await api("POST", "/library/set-block-status", { name: testName, status: b.dataset.mark, reason: "Người dùng đánh dấu" }); await loadDisk(); testPaint(); });
 });
-$("#disk-test-sel").addEventListener("click", (e) => {
+$("#disk-testacc").addEventListener("click", () => openTest(null));
+$("#disk-test-sel").addEventListener("click", async (e) => {
   const items = (disk?.items || []).filter((it) => diskPicked.has(it.name));
   if (!items.length) return;
+  // 2026-12-01: chưa có tài khoản kênh test nào đăng nhập → mở hộp quản lý (trước: chạy luôn rồi báo lỗi nhắc nút của
+  // trang Phim cũ «🔗 Đăng nhập Kênh Test» không có ở đây)
+  try {
+    const st = await api("GET", "/test-channel/status");
+    if (!(st.projects || []).some((p) => p.connected)) {
+      say("Chưa đăng nhập kênh test — đăng nhập một tài khoản rồi bấm lại «Test bản quyền»", "err");
+      return openTest(null);
+    }
+  } catch (er) { say("Không đọc được kênh test: " + er.message, "err"); return; }
   if (!confirm(`Test bản quyền ${items.length} phim trên kênh test?\n\nMỗi phim: cắt mẫu 90s, đăng «Không công khai» lên kênh test, kết quả về sau ~5 phút. Chạy nền lần lượt.`)) return;
   act(e.currentTarget, "", async () => {
     let pid = ""; try { pid = localStorage.getItem("tc_preferred_project") || ""; } catch (_) { /* không có storage */ }

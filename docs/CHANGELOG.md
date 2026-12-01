@@ -1,6 +1,11 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **Test bản quyền hàng loạt báo «Chưa kết nối Kênh Phụ Test… bấm '🔗 Đăng nhập Kênh Test'»** (nút đó chỉ có ở trang Phim
+  cũ): nút «Test bản quyền N phim» (Phim chờ làm, /v6/) giờ kiểm trước — chưa có tài khoản kênh test nào đăng nhập thì
+  mở hộp quản lý kênh test. Thêm nút **«Kênh test»** trên thanh công cụ Phim chờ làm: thêm tài khoản (OAuth client JSON),
+  đăng nhập / đăng nhập lại, chọn tài khoản test — không cần mở từ một phim. Thông báo lỗi của server chỉ đúng chỗ.
+  **Ctrl+F5 trang (và restart server cho thông báo mới).**
 - **Port V2 `94d099b` — Hongguo 2 (Engine 3.x)**. **Cần restart server + F5 `/hongguo2`.**
   - Browse mặc định kênh `live` (~20 phim / lần gọi, ~2 s) thay `recommend` (3–6 phim / lần, ~12 s cho 24 phim); thêm
     kênh `home_live` / `home_motion`.

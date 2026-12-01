@@ -699,7 +699,7 @@ def get_available_service(project_id: str | None = None, *, force: bool = False)
 
     connected = [p for p in projs if p["connected"]]
     if not connected:
-        raise RuntimeError("Chưa có Project nào được đăng nhập. Vui lòng bấm '🔗 Đăng nhập Kênh Test'.")
+        raise RuntimeError("Chưa đăng nhập kênh test YouTube — Phim chờ làm → nút «Kênh test» (hoặc «Test BQ» ở một phim) → «Đăng nhập» (trang Phim cũ: '🔗 Đăng nhập Kênh Test').")
 
     if project_id:
         chosen = next((p for p in connected if p["id"] == project_id), None)
@@ -1399,7 +1399,7 @@ def start_batch_test(names: list[str] | None = None, limit: int = 500, auto_dele
                      project_id: str | None = None) -> dict[str, Any]:
     """Bắt đầu chạy Test All hàng loạt ngầm."""
     if not get_status().get("connected"):
-        return {"ok": False, "error": "Chưa kết nối Kênh Phụ Test. Vui lòng bấm '🔗 Đăng nhập Kênh Test'."}
+        return {"ok": False, "error": "Chưa đăng nhập kênh test YouTube — Phim chờ làm → nút «Kênh test» (hoặc «Test BQ» ở một phim) → «Đăng nhập» (trang Phim cũ: '🔗 Đăng nhập Kênh Test')."}
 
     if BATCH_STATE["running"]:
         return {"ok": False, "error": "Một tiến trình Test All đang chạy ngầm rồi."}
