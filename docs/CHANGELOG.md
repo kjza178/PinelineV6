@@ -1,6 +1,9 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- `scripts/hg_probe.py` — điều tra bản Hongguo 2 đang cài sau khi app tự cập nhật: phiên bản app / engine, file trong
+  engine, tiến trình, log engine, và engine còn hiểu lệnh RPC nào (chỉ lệnh ĐỌC; lệnh ghi chỉ liệt kê). Che license key.
+  Ghi `scratch\hg_probe_<giờ>.txt`.
 - **Đăng song song: 1 cặp (job, kênh) có thể chạy 2 lần** (CI bắt được, test chập chờn): publish_job xong tự gọi
   «chạy tiếp hàng đăng» → có lúc 2 bộ điều phối song song, bộ thứ 2 cầm danh sách hàng đăng cũ và chạy lại lượt vừa
   xong (thực tế YouTube không bị đăng trùng nhờ kiểm «kênh này đã đăng», nhưng sinh tiêu đề AI thừa). Nay chỉ 1 bộ điều
