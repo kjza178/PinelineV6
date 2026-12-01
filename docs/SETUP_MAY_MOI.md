@@ -55,8 +55,9 @@ scripts\install_omnivoice.bat
 ## 4. Hongguo (tuỳ chọn — chỉ khi dùng tải Hongguo)
 
 V6 dùng **Hongguo 2** (app HongguoWinUI): Pineline tự chạy engine của nó, JSON-RPC qua stdio — bản mới
-`engine\hongguo-engine.exe --data %APPDATA%\HongguoDownloader --save-folder <thư viện> --log …\engine-native-pineline.log`
-(dùng chung dữ liệu / license với app; thư mục lưu = `HG2_SAVE_FOLDER` > `LIBRARY_DIR` nếu có > `%USERPROFILE%\Videos\Hongguo`),
+`engine\hongguo-engine.exe` (WinUI ≥ 2.0.17 / Engine 3.x) với tham số lấy từ `engine\engine.json` của app
+(dùng chung dữ liệu / license `%APPDATA%\HongguoDownloader` với app; thư mục lưu = `HG2_SAVE_FOLDER` > saveFolder của app
+> `LIBRARY_DIR` nếu có > `%USERPROFILE%\Videos\Hongguo`; log `…\logs\engine-native-pineline-<instance>-<cổng>.log`),
 bản cũ `runtime\bin\java.exe` + `lib\helper.jar` — không còn Hongguo 1 / Downloader HTTP :8000 (`HONGGUO_BASE_URL` bỏ từ 2026-11-15).
 1. Cài Hongguo 2 trên máy, mở 1 lần (đăng nhập / license ở Settings của Hongguo 2) để nó bung engine.
 2. Engine được tìm theo thứ tự: Cài đặt → Thư mục → «Engine Hongguo 2» (khoá `HG2_ENGINE_DIR`) > env `HG_ENGINE_DIR` >

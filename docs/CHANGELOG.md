@@ -1,6 +1,15 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **Port V2 — Hongguo Downloader mới (WinUI 2.0.17 / Engine 3.0.19)** (V2 `d291fac`). **Cần restart server.**
+  - Browse trống «No results · rank_fallback»: Engine 3.x `feed.page` lỗi NPE («Could not load catalog feed: Object
+    reference not set…») → `discover.channel` (cursor) + `feed.panel` (facets); thể loại cũ → kênh mới
+    (short_play→live, comic_series→motion, ai_series→find, mặc định recommend). `rank_fallback` dùng đúng chart
+    `ranklist_hot_sc`.
+  - Chạy engine native theo `engine.json` của app (mở rộng %APPDATA% / %USERPROFILE%); `--save-folder` = saveFolder thật
+    của app (`settings.json`), `HG2_SAVE_FOLDER` đặt tay thắng; log riêng theo instance + cổng
+    (`engine-native-pineline-<instance>-<cổng>.log`) — Engine 3.x khoá file log độc quyền, V2 + V6 cùng tên thì lỗi.
+  - Hot-reload marker `_FEED_DISCOVER_V` / `_ENGINE_SPAWN_V` (bridge nạp lại rpc cũ còn trong bộ nhớ).
 - `scripts/hg_probe.py` — điều tra bản Hongguo 2 đang cài sau khi app tự cập nhật: phiên bản app / engine, file trong
   engine, tiến trình, log engine, và engine còn hiểu lệnh RPC nào (chỉ lệnh ĐỌC; lệnh ghi chỉ liệt kê). Che license key.
   Ghi `scratch\hg_probe_<giờ>.txt`.

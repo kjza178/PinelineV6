@@ -53,6 +53,8 @@ def _rpc_mod():
         need = (
             ("limit" not in sig)
             or (not getattr(rpc, "_FEED_SELECT_AS_LIST", False))
+            or (int(getattr(rpc, "_FEED_DISCOVER_V", 0) or 0) < 2)  # Engine 3.x discover.channel Browse (port V2)
+            or (int(getattr(rpc, "_ENGINE_SPAWN_V", 0) or 0) < 1)   # Engine 3.x hongguo-engine.exe
             or (int(getattr(rpc, "_PLAYBACK_PREPARE_V", 0) or 0) < 3)
             or (not getattr(rpc, "_SERIES_QUALITIES_FALLBACK", False))
             or (int(getattr(rpc, "_DL_STOP_V", 0) or 0) < 3)
@@ -1249,7 +1251,10 @@ def feed_browse(
             session = str(fed.get("sessionId") or session or "")
             has_more = bool(fed.get("hasMore"))
             next_off = fed.get("nextOffset")
-        except Exception:
+            if fed.get("source"):
+                source = str(fed.get("source"))      # «discover.channel» khi Engine 3.x (port V2)
+        except Exception as e:  # noqa: BLE001
+            print(f"[hongguo] feed_browse lỗi: {e}", flush=True)
             results = []
             has_more = False
             next_off = None
@@ -1257,8 +1262,9 @@ def feed_browse(
         source = "rank_fallback"
         if _use_rpc():
             try:
+                # port V2 2026-12-01: board=recommend phải map → chart ranklist_hot_sc (rpc.rank không tự alias)
                 results = list((_rpc_mod().rank(
-                    category="all", board="recommend", offset=off, limit=size_n,
+                    chart="ranklist_hot_sc", category="all", offset=off, limit=size_n,
                 ) or {}).get("results") or [])
                 has_more = len(results) >= size_n
                 next_off = off + len(results)

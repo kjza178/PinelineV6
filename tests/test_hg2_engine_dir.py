@@ -93,7 +93,8 @@ def test_native_engine_detected_and_cmd(tmp_path, monkeypatch):
     assert cmd[0] == str(e / "hongguo-engine.exe")
     assert cmd[cmd.index("--data") + 1] == str(tmp_path / "Roaming" / "HongguoDownloader")   # chung dữ liệu với app
     assert cmd[cmd.index("--save-folder") + 1] == str(lib)
-    assert cmd[cmd.index("--log") + 1].endswith(rpc.NATIVE_LOG_NAME)
+    log = Path(cmd[cmd.index("--log") + 1]).name
+    assert log.startswith(rpc.NATIVE_LOG_PREFIX + "-") and log.endswith(".log")     # log theo instance + cổng
 
 
 def test_reap_never_matches_apps_own_engine():
@@ -116,3 +117,24 @@ def test_native_detected_from_running_app(tmp_path, monkeypatch):
     procs = [P({"name": "hongguo-engine.exe", "exe": str(e / "hongguo-engine.exe"), "cmdline": []})]
     monkeypatch.setitem(sys.modules, "psutil", types.SimpleNamespace(process_iter=lambda attrs=None: procs))
     assert rpc.engine_dir() == e
+
+
+def test_native_cmd_follows_engine_json_and_app_save_folder(tmp_path, monkeypatch):
+    """Port V2: tham số theo engine.json của app; --save-folder = saveFolder thật của app; --log = log riêng Pineline."""
+    import json
+    _env(monkeypatch, tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("PINELINE_INSTANCE", "v6")
+    monkeypatch.delenv("HG_NATIVE_LOG_NAME", raising=False)
+    e = _native(tmp_path / "Local" / "HongguoWinUI" / "current" / "engine")
+    (e / "engine.json").write_text(json.dumps({"args": ["--data", "%APPDATA%\\HongguoDownloader", "--save-folder",
+                                                        "%USERPROFILE%\\Videos\\Hongguo", "--log", "x.log", "--foo"]}),
+                                   encoding="utf-8")
+    data = tmp_path / "Roaming" / "HongguoDownloader"
+    data.mkdir(parents=True)
+    (data / "settings.json").write_text(json.dumps({"saveFolder": "D:\\Lib"}), encoding="utf-8")
+    cmd = rpc._engine_cmd(e)
+    assert cmd[cmd.index("--data") + 1] == str(tmp_path / "Roaming") + "\\HongguoDownloader"   # %APPDATA% mở rộng
+    assert cmd[cmd.index("--save-folder") + 1] == "D:\\Lib"
+    assert "--foo" in cmd and "x.log" not in cmd
+    assert Path(cmd[cmd.index("--log") + 1]).name.startswith("engine-native-pineline-v6-")

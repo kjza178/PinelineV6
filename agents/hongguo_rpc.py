@@ -81,9 +81,11 @@ def engine_dir() -> Path:
 
 
 NATIVE_EXE = "hongguo-engine.exe"
-# Log riêng của engine do Pineline chạy — cũng là dấu nhận «engine của Pineline» khi dọn tiến trình (không đụng engine
-# của chính app Hongguo 2, app dùng engine-native.log).
-NATIVE_LOG_NAME = "engine-native-pineline.log"
+# Log riêng của engine do Pineline chạy — tiền tố này cũng là dấu nhận «engine của Pineline» khi dọn tiến trình (không
+# đụng engine của chính app Hongguo 2, app ghi engine-native.log). Port V2 2026-12-01: tên có instance + cổng — Engine
+# 3.x khoá file log độc quyền, V2 và V6 cùng một tên → «Cannot open the log file … being used by another process».
+NATIVE_LOG_PREFIX = "engine-native-pineline"
+NATIVE_LOG_NAME = NATIVE_LOG_PREFIX + ".log"      # giữ tương thích (log cũ không có instance)
 
 
 def _native_exe(d: Path) -> Path:
@@ -95,8 +97,8 @@ def is_native(edir: Path | None = None) -> bool:
 
 
 def helper_available(edir: Path | None = None) -> bool:
-    """2026-12-01: Hongguo 2 bản mới chạy engine NATIVE (engine\\hongguo-engine.exe) thay cho
-    runtime\\bin\\java.exe + lib\\helper.jar. Có một trong hai là dùng được."""
+    """2026-12-01: Hongguo 2 bản mới (WinUI ≥ 2.0.17 / Engine 3.x) chạy engine NATIVE (engine\\hongguo-engine.exe)
+    thay cho runtime\\bin\\java.exe + lib\\helper.jar. Có một trong hai là dùng được."""
     d = Path(edir or engine_dir())
     if _native_exe(d).is_file():
         return True
@@ -105,32 +107,118 @@ def helper_available(edir: Path | None = None) -> bool:
     return java.is_file() and jar.is_file()
 
 
-def native_paths() -> tuple[Path, Path, Path]:
-    """(--data, --save-folder, --log) cho engine native. --data = thư mục dữ liệu CỦA APP (%APPDATA%\\HongguoDownloader —
-    dùng chung license / cài đặt với app, như app tự chạy engine). --save-folder = HG2_SAVE_FOLDER > LIBRARY_DIR (nếu có)
-    > %USERPROFILE%\\Videos\\Hongguo (mặc định của app)."""
-    data = Path(os.environ.get("HG_DATA_DIR") or (Path(os.environ.get("APPDATA", "")) / "HongguoDownloader"))
-    save = ""
+def _expand_engine_arg(arg: str) -> str:
+    """Mở rộng %APPDATA% / %USERPROFILE% / %LOCALAPPDATA% trong args của engine.json (port V2)."""
+    s = str(arg or "")
+    for k in ("APPDATA", "USERPROFILE", "LOCALAPPDATA"):
+        v = os.environ.get(k, "")
+        s = s.replace(f"%{k}%", v).replace(f"%{k.lower()}%", v)
+    return s
+
+
+def _data_root() -> Path:
+    return Path(os.environ.get("HG_DATA_DIR") or (Path(os.environ.get("APPDATA", "")) / "HongguoDownloader"))
+
+
+def _settings_save_folder() -> str | None:
+    """saveFolder THẬT của app (%APPDATA%\\HongguoDownloader\\settings.json) — ưu tiên hơn placeholder engine.json."""
+    p = _data_root() / "settings.json"
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return str((data or {}).get("saveFolder") or "").strip() or None
+    except (OSError, ValueError) as e:
+        print(f"[hongguo] đọc {p} lỗi: {e}", flush=True)
+        return None
+
+
+def native_log_path() -> Path:
+    """Log engine của Pineline: …\\logs\\engine-native-pineline-<instance>-<cổng>.log (HG_NATIVE_LOG_NAME ghi đè)."""
+    name = (os.environ.get("HG_NATIVE_LOG_NAME") or "").strip()
+    if not name:
+        inst = (os.environ.get("PINELINE_INSTANCE") or "v6").strip().lower() or "v6"
+        try:
+            from core.instance import server_port
+            port = str(server_port())
+        except Exception as e:  # noqa: BLE001
+            print(f"[hongguo] đọc cổng instance lỗi: {e}", flush=True)
+            port = (os.environ.get("PINELINE_PORT") or "0").strip()
+        name = f"{NATIVE_LOG_PREFIX}-{inst}-{port}.log"
+    return _data_root() / "logs" / name
+
+
+def native_save_folder(default: str = "") -> str:
+    """--save-folder: HG2_SAVE_FOLDER (đặt tay) > saveFolder của app (settings.json) > tham số engine.json > LIBRARY_DIR
+    (nếu có) > %USERPROFILE%\\Videos\\Hongguo."""
     try:
         from core import machine
-        save = machine.setting("HG2_SAVE_FOLDER", "")
-        if not save:
-            lib = machine.library_dir()
-            save = str(lib) if lib and Path(lib).is_dir() else ""
+        v = machine.setting("HG2_SAVE_FOLDER", "")
+        if v:
+            return v
     except Exception as e:  # noqa: BLE001
-        print(f"[hongguo] đọc thư mục lưu phim lỗi: {e}", flush=True)
-    if not save:
-        save = str(Path(os.environ.get("USERPROFILE", "")) / "Videos" / "Hongguo")
-    return data, Path(save), data / "logs" / NATIVE_LOG_NAME
+        print(f"[hongguo] đọc HG2_SAVE_FOLDER lỗi: {e}", flush=True)
+    s = _settings_save_folder() or default
+    if s:
+        return s
+    try:
+        from core import machine
+        lib = machine.library_dir()
+        if lib and Path(lib).is_dir():
+            return str(lib)
+    except Exception as e:  # noqa: BLE001
+        print(f"[hongguo] đọc LIBRARY_DIR lỗi: {e}", flush=True)
+    return str(Path(os.environ.get("USERPROFILE", "")) / "Videos" / "Hongguo")
+
+
+def native_paths() -> tuple[Path, Path, Path]:
+    """(--data, --save-folder, --log) Pineline dùng khi engine.json không có."""
+    return _data_root(), Path(native_save_folder()), native_log_path()
 
 
 def _native_cmd(d: Path) -> list[str]:
-    data, save, log = native_paths()
+    """Port V2 2026-12-01: tham số theo engine.json của app (cùng kiểu app tự chạy engine), thay --save-folder bằng thư mục
+    lưu thật và --log bằng log riêng của Pineline. Không có engine.json → --data / --save-folder / --log tự dựng."""
+    args: list[str] = []
+    cfg_path = Path(d) / "engine.json"
+    if cfg_path.is_file():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            raw = cfg.get("args") if isinstance(cfg, dict) else None
+            if isinstance(raw, list):
+                args = [_expand_engine_arg(str(a)) for a in raw]
+        except (OSError, ValueError) as e:
+            print(f"[hongguo] đọc {cfg_path} lỗi: {e} → tham số mặc định", flush=True)
+    log = native_log_path()
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         print(f"[hongguo] tạo thư mục log {log.parent} lỗi: {e}", flush=True)
-    return [str(_native_exe(d)), "--data", str(data), "--save-folder", str(save), "--log", str(log)]
+    if not args:
+        data, save, _ = native_paths()
+        return [str(_native_exe(d)), "--data", str(data), "--save-folder", str(save), "--log", str(log)]
+    out: list[str] = []
+    i = 0
+    seen_save = seen_log = False
+    while i < len(args):
+        a = args[i]
+        if a in ("--save-folder", "--saveFolder") and i + 1 < len(args):
+            out += ["--save-folder", native_save_folder(args[i + 1])]
+            seen_save = True
+            i += 2
+            continue
+        if a == "--log" and i + 1 < len(args):
+            out += ["--log", str(log)]
+            seen_log = True
+            i += 2
+            continue
+        out.append(a)
+        i += 1
+    if not seen_save:
+        out += ["--save-folder", native_save_folder()]
+    if not seen_log:
+        out += ["--log", str(log)]
+    return [str(_native_exe(d)), *out]
 
 
 def _engine_cmd(d: Path) -> list[str]:
@@ -233,7 +321,7 @@ def _is_helper_cmdline(cmdline: list[str] | str | None) -> bool:
     # java cũ: MainKt trong cây HongguoWinUI. Native (2026-12-01): hongguo-engine CHỈ khi có log riêng của Pineline —
     # engine của chính app Hongguo 2 (engine-native.log) không bao giờ bị coi là helper của Pineline.
     if "hongguo-engine" in low:
-        return NATIVE_LOG_NAME in low
+        return NATIVE_LOG_PREFIX in low
     return "mainkt" in low and "hongguowinui" in low.replace("/", "\\")
 
 
@@ -630,6 +718,95 @@ def rank(*, chart: str | None = None, board: str | None = None,
     }
 
 
+# Port V2 2026-12-01 — Engine 3.x (HongguoWinUI ≥ 2.0.17): feed.page NPE («Could not load catalog feed: Object reference
+# not set…») → Browse bằng discover.channel (cursor) + feed.panel (facets). Bộ lọc thể loại cũ → id kênh mới.
+_FEED_DISCOVER_V = 2
+_ENGINE_SPAWN_V = 1          # hot-reload marker: biết chạy hongguo-engine.exe (Engine 3.x)
+_GENRE_TO_CHANNEL = {
+    "short_play": "live", "live": "live", "live_action": "live",
+    "comic_series": "motion", "motion": "motion", "comic": "motion",
+    "ai_series": "find", "ai": "find", "find": "find",
+    "recommend": "recommend",
+}
+
+
+def _feed_clean_select(select: dict | None) -> dict[str, list[str]]:
+    """Helper JsonKt.select = Map<String, List<String>> (landpage select_items). String đơn bị bỏ qua → bọc list."""
+    clean: dict[str, list[str]] = {}
+    for k, v in (select or {}).items():
+        if isinstance(v, (list, tuple)):
+            vals = [str(x).strip() for x in v if str(x or "").strip()]
+        else:
+            s = str(v or "").strip()
+            vals = [s] if s else []
+        if vals:
+            clean[str(k)] = vals
+    return clean
+
+
+def _discover_channel_from_select(clean: dict[str, list[str]]) -> str:
+    for g in clean.get("genre") or []:
+        ch = _GENRE_TO_CHANNEL.get(str(g).strip().lower())
+        if ch:
+            return ch
+    return "recommend"
+
+
+def _feed_panel_rows() -> list[dict]:
+    """Engine 3.x: facets Browse tách sang feed.panel."""
+    try:
+        raw = call("feed.panel", {}) or {}
+    except HgRpcError as e:
+        print(f"[hongguo] feed.panel lỗi: {e}", flush=True)
+        return []
+    return list(raw.get("rows") or []) if isinstance(raw, dict) else []
+
+
+def _feed_via_discover(*, clean: dict[str, list[str]], panel: bool, session_id: str, offset: int, want: int) -> dict:
+    """Browse Engine 3.x: discover.channel (cursor) + feed.panel. sessionId của Pineline = nextCursor của engine."""
+    channel = _discover_channel_from_select(clean)
+    seen: set[str] = set()
+    ordered: list[dict] = []
+    has_more = True
+    next_cursor = (session_id or "").strip()
+    guard = 0
+    while has_more and len(ordered) < want and guard < 40:
+        guard += 1
+        params: dict[str, Any] = {"channel": channel}
+        if next_cursor:
+            params["cursor"] = next_cursor
+        try:
+            raw = call("discover.channel", params, timeout=45) or {}
+        except HgRpcError as e:
+            if not ordered:
+                raise
+            print(f"[hongguo] discover.channel dừng sớm: {e}", flush=True)
+            has_more = False
+            break
+        batch = list(raw.get("cards") or [])
+        before = len(ordered)
+        for c in batch:
+            cid = str(c.get("id") or "")
+            if cid and cid not in seen:
+                seen.add(cid)
+                ordered.append(c)
+        next_cursor = str(raw.get("nextCursor") or "")
+        has_more = bool(raw.get("hasMore")) and bool(next_cursor)
+        if not batch or len(ordered) == before:
+            break
+    return {
+        "results": [_card_to_result(c) for c in ordered],
+        "hasMore": has_more,
+        "nextOffset": int(offset) + len(ordered),
+        "rows": _feed_panel_rows() if panel else [],
+        "sessionId": next_cursor,
+        "backend": "rpc",
+        "source": "discover.channel",
+        "channel": channel,
+        "n": len(ordered),
+    }
+
+
 def feed(
     *,
     offset: int = 0,
@@ -638,7 +815,8 @@ def feed(
     session_id: str = "",
     limit: int = 48,
 ) -> dict:
-    """Browse landpage — feed.page (+ trang tiếp theo session).
+    """Browse landpage — feed.page (+ trang tiếp theo session). Engine 3.x: feed.page lỗi / trang đầu trống →
+    discover.channel + feed.panel (port V2 2026-12-01); sessionId khi đó là cursor của engine.
 
     Helper cố định ~20 card/lần (limit/size bị bỏ qua). Muốn 48/100 phải
     gọi lại feed.page với sessionId + nextOffset cho đủ ``limit``.
@@ -648,18 +826,7 @@ def feed(
     """
     want = max(1, min(200, int(limit or 48)))
     off0 = max(0, int(offset or 0))
-    # Helper JsonKt.select = Map<String, List<String>> (landpage select_items).
-    # String đơn bị bỏ qua → mọi genre/theme trả cùng feed.
-    clean: dict[str, list[str]] = {}
-    for k, v in (select or {}).items():
-        key = str(k)
-        if isinstance(v, (list, tuple)):
-            vals = [str(x).strip() for x in v if str(x or "").strip()]
-        else:
-            s = str(v or "").strip()
-            vals = [s] if s else []
-        if vals:
-            clean[key] = vals
+    clean = _feed_clean_select(select)
     params: dict[str, Any] = {"offset": off0}
     if panel:
         params["panel"] = True
@@ -668,7 +835,24 @@ def feed(
     sid = (session_id or "").strip()
     if sid:
         params["sessionId"] = sid
-    raw = call("feed.page", params) or {}
+    feed_err: Exception | None = None
+    try:
+        raw = call("feed.page", params) or {}
+        if not isinstance(raw, dict):
+            raw = {}
+    except HgRpcError as e:
+        feed_err, raw = e, {}
+    # Engine 3.x: feed.page lỗi, hoặc trang ĐẦU trống → discover.channel (+ feed.panel)
+    if feed_err is not None or (not list(raw.get("cards") or []) and not sid):
+        try:
+            out = _feed_via_discover(clean=clean, panel=panel, session_id=sid, offset=off0, want=want)
+        except HgRpcError as e:
+            if feed_err is not None:
+                raise HgRpcError(f"feed.page: {feed_err}; discover.channel: {e}") from e
+            raise
+        if feed_err is not None:
+            print(f"[hongguo] feed.page lỗi ({feed_err}) → discover.channel n={out.get('n')}", flush=True)
+        return out
     seen: set[str] = set()
     ordered: list[dict] = []
     rows = list(raw.get("rows") or [])

@@ -46,3 +46,28 @@ def test_rank_pages_beyond_100(monkeypatch):
     d3 = rpc.rank(chart="hot", offset=200, limit=100)
     ids = [r["series_id"] for d in (d1, d2, d3) for r in d["results"]]
     assert ids == [str(i) for i in range(total)] and not d3["hasMore"]
+
+
+
+def test_engine3_feed_page_npe_falls_back_to_discover_channel(monkeypatch):
+    """Port V2 2026-12-01: Engine 3.x — feed.page NPE → discover.channel (cursor) + feed.panel (facets)."""
+    seen = []
+
+    def call(method, params, timeout=None):
+        seen.append((method, dict(params)))
+        if method == "feed.page":
+            raise rpc.HgRpcError("Could not load catalog feed: Object reference not set to an instance of an object")
+        if method == "discover.channel":
+            cur = params.get("cursor") or ""
+            if not cur:
+                return {"cards": _cards(0, 12), "nextCursor": "c1", "hasMore": True}
+            return {"cards": _cards(12, 24), "nextCursor": "c2", "hasMore": True}
+        if method == "feed.panel":
+            return {"rows": [{"type": "genre", "items": []}] * 8}
+        raise AssertionError(method)
+    monkeypatch.setattr(rpc, "call", call)
+    monkeypatch.setattr(rpc, "_card_to_result", lambda c: {"series_id": c["id"]})
+    d = rpc.feed(offset=0, panel=True, select={"genre": "comic_series"}, limit=24)
+    assert d["source"] == "discover.channel" and d["channel"] == "motion"
+    assert len(d["results"]) == 24 and len(d["rows"]) == 8 and d["sessionId"] == "c2"
+    assert [p.get("cursor") for m, p in seen if m == "discover.channel"] == [None, "c1"]
