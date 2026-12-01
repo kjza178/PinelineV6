@@ -1134,6 +1134,29 @@ def check_and_process_pending_rechecks(force: bool = False) -> list[dict[str, An
 
 _recheck_thread: threading.Thread | None = None
 
+STUCK_TESTING_MIN = 20
+
+
+def heal_stuck_testing(max_age_min: float = STUCK_TESTING_MIN) -> list[str]:
+    """2026-12-01: «Đang test…» mà CHƯA có video test quá `max_age_min` phút (đăng hỏng / server restart giữa chừng) →
+    về «Chưa test» kèm lý do. Bỏ qua phim lượt test hàng loạt đang xử lý. Trả tên đã gỡ."""
+    from datetime import datetime, timedelta, timezone
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max_age_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    busy = BATCH_STATE.get("current_raw") if BATCH_STATE.get("running") else None
+    healed: list[str] = []
+    for rec in film_db.list_stuck_testing(cutoff):
+        nm = rec.get("name") or ""
+        if not nm or nm == busy:
+            continue
+        film_db.upsert_library_block(name=nm, status="unknown",
+                                     reason="Lần test trước bị gián đoạn trước khi đăng lên YouTube (chưa có video) — "
+                                            "bấm «Test BQ» để test lại")
+        healed.append(nm)
+    if healed:
+        print(f"[test-channel] gỡ {len(healed)} phim kẹt «đang test» (chưa có video): {healed[:5]}", flush=True)
+    return healed
+
+
 def start_recheck_daemon():
     """Khởi động daemon định kỳ kiểm tra các video đến hạn 5 phút."""
     global _recheck_thread
@@ -1142,6 +1165,10 @@ def start_recheck_daemon():
 
     def _loop():
         while True:
+            try:
+                heal_stuck_testing()
+            except Exception as e:  # noqa: BLE001
+                print(f"[recheck-daemon] gỡ phim kẹt «đang test» lỗi: {e}", flush=True)
             try:
                 check_and_process_pending_rechecks(force=False)
             except Exception as e:
@@ -1293,6 +1320,7 @@ def _batch_worker(names: list[str], auto_delete: bool, title_vi_map: dict[str, s
         display_name = f"[{t_vi}] {nm}" if (t_vi and t_vi.strip().lower() != nm.strip().lower()) else nm
         BATCH_STATE["current"] = i
         BATCH_STATE["current_name"] = display_name
+        BATCH_STATE["current_raw"] = nm
         BATCH_STATE["percent"] = int(((i - 1) / len(names)) * 100)
 
         # 1. Cắt clip 90s

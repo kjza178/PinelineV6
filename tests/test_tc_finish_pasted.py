@@ -48,3 +48,21 @@ def test_test_video_never_deleted(monkeypatch):
     import inspect
     src = inspect.getsource(tc.run_full_test_for_season)
     assert "delete_test_video(video_id)" not in src
+
+
+def test_heal_stuck_testing(tmp_path, monkeypatch):
+    """2026-12-01: «Đang test…» mà CHƯA có video (đăng hỏng giữa chừng) quá 20 phút → về «Chưa test»; phim đã có video
+    test giữ nguyên «đang test» chờ recheck; phim lượt hàng loạt đang xử lý không đụng."""
+    import core.film_db as fdb
+    monkeypatch.setattr(fdb, "DB_PATH", tmp_path / "films.db")
+    fdb.upsert_library_block(name="Ket", status="testing", reason="Đang upload…")
+    fdb.upsert_library_block(name="CoVideo", status="testing", reason="chờ 5p", test_yt_id="vid1", test_yt_url="u")
+    fdb.upsert_library_block(name="DangLam", status="testing", reason="Đang upload…")
+    with fdb._lock, fdb.connect() as con:      # giả lập đã 1 giờ trước
+        con.execute("UPDATE library_blocks SET updated_at='2000-01-01T00:00:00Z'")
+    monkeypatch.setitem(tc.BATCH_STATE, "running", True)
+    monkeypatch.setitem(tc.BATCH_STATE, "current_raw", "DangLam")
+    assert tc.heal_stuck_testing() == ["Ket"]
+    blocks = fdb.list_library_blocks()
+    assert blocks["Ket"]["status"] == "unknown" and "gián đoạn" in blocks["Ket"]["reason"]
+    assert blocks["CoVideo"]["status"] == "testing" and blocks["DangLam"]["status"] == "testing"

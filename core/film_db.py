@@ -959,6 +959,17 @@ def list_pending_rechecks() -> list[dict[str, Any]]:
         return [dict(r) for r in rows]
 
 
+def list_stuck_testing(older_than_iso: str) -> list[dict[str, Any]]:
+    """2026-12-01: bản ghi «đang test» CHƯA có video test (test lẻ đánh dấu trước khi đăng — đăng hỏng / server restart
+    giữa chừng) và không đổi từ trước `older_than_iso` → kẹt «Đang test…» mãi (recheck chỉ xử lý bản ghi có video)."""
+    with _lock, connect() as con:
+        rows = con.execute(
+            "SELECT * FROM library_blocks WHERE status='testing' AND (test_yt_id IS NULL OR test_yt_id = '') "
+            "AND (updated_at IS NULL OR updated_at = '' OR updated_at < ?)", (older_than_iso,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 def list_library_blocks() -> dict[str, dict[str, Any]]:
     """Trả về dict name -> record của tất cả các bộ đã check trong Thư viện."""
     with _lock, connect() as con:

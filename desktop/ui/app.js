@@ -2041,8 +2041,14 @@ function diskPoster(it) {
 const LIB_BLOCK = { unknown: ["Chưa test", "mut"], testing: ["Đang test…", "info"], clean: ["Sạch", "ok"], partially_blocked: ["Chặn 1 phần", "warn"],
   blocked: ["Bị chặn", "bad"], claim: ["Claim", "warn"], failed: ["Test lỗi", "bad"], private: ["Riêng tư", "mut"] };
 const BAD_BLOCK = ["blocked", "partially_blocked", "claim"];
+// 2026-12-01: «đang test» mà CHƯA có video test = đang cắt / đăng (hoặc kẹt — server tự gỡ sau 20 phút) — khác với đã
+// đăng, đang chờ YouTube quét Content ID. Trước cả hai đều «Đang test…» → tưởng nhiều phim đã lên kênh test.
+function blockLabel(b) {
+  if (b.status === "testing" && !b.yt_url) return ["Đang đăng…", "info"];
+  return LIB_BLOCK[b.status] || [b.status || "Chưa test", ""];
+}
 function diskBlockTag(it) {
-  const b = it.block || {}, [t, c] = LIB_BLOCK[b.status] || [b.status || "Chưa test", ""];
+  const b = it.block || {}, [t, c] = blockLabel(b);
   return `<span class="tag ${c}" title="${esc(b.reason || "Bản quyền YouTube")}">${b.status === "unknown" || !b.status ? "BQ: " : ""}${esc(t)}</span>`;
 }
 function diskMeta(it) { return [it.episodes > 1 ? `${it.episodes} tập` : "", fmtSize(it.size), it.mtime ? new Date(it.mtime * 1000).toLocaleDateString("vi-VN") : ""].filter(Boolean).join(" · "); }
@@ -2192,7 +2198,7 @@ function testPaint() {
     $("#test-reason").hidden = true; $("#test-link").hidden = true; $("#test-recheck").hidden = true;
     return;
   }
-  const b = it.block || {}, [t, c] = LIB_BLOCK[b.status] || [b.status || "Chưa test", ""];
+  const b = it.block || {}, [t, c] = blockLabel(b);
   $("#test-title").textContent = it.title_vi ? `${it.title} — ${it.title_vi}` : it.title;
   $("#test-name").textContent = "Thư mục: " + (it.folder || it.path || it.name);
   const badge = $("#test-badge"); badge.className = "tag " + c; badge.textContent = t;

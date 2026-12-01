@@ -1,6 +1,11 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **Test bản quyền: nhiều phim «Đang test…» mà kênh test chỉ có vài video**: test lẻ ghi «đang test» TRƯỚC khi đăng → đăng
+  hỏng / server restart giữa chừng thì kẹt mãi (recheck chỉ xử lý phim đã có video test). Nay: luồng kiểm lại nền gỡ phim
+  «đang test» chưa có video quá 20 phút về «Chưa test» kèm lý do (`test_channel.heal_stuck_testing`,
+  `film_db.list_stuck_testing`; bỏ qua phim lượt hàng loạt đang xử lý); nhãn «Đang đăng…» (chưa có video) tách khỏi
+  «Đang test…» (đã đăng, chờ YouTube quét). **Restart server + Ctrl+F5.**
 - **Test bản quyền — nhiều kênh test, chọn kênh, không xoá video test**. **Restart server + Ctrl+F5.**
   - Không bao giờ xoá video test (cần kiểm lại Content ID sau 5 phút và tự xem lại từng video): bỏ ô «Xoá video test…»,
     server bỏ qua `auto_delete`.
