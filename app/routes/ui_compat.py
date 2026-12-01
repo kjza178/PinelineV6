@@ -111,6 +111,17 @@ def tc_finish_pasted(req: Request, body: dict):
                                  "bấm «Đăng nhập» lại rồi dán địa chỉ mới") from e
 
 
+@router.post("/api/v6/test-channel/channels")
+def tc_add_channel(body: dict):
+    """{from_id, name?} — thêm kênh test mới dùng chung OAuth client của tài khoản from_id (2026-12-01)."""
+    from services import test_channel_setup as tcs
+    b = body or {}
+    try:
+        return {"ok": True, "project": tcs.add_channel(str(b.get("from_id") or ""), str(b.get("name") or ""))}
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @router.post("/api/v6/test-channel/projects/remove")
 def tc_remove_project(body: dict):
     from services import test_channel_setup as tcs

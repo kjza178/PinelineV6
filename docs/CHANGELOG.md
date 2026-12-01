@@ -1,6 +1,14 @@
 # CHANGELOG — V6
 
 ## 2026-12-01
+- **Test bản quyền — nhiều kênh test, chọn kênh, không xoá video test**. **Restart server + Ctrl+F5.**
+  - Không bao giờ xoá video test (cần kiểm lại Content ID sau 5 phút và tự xem lại từng video): bỏ ô «Xoá video test…»,
+    server bỏ qua `auto_delete`.
+  - Nhiều kênh test: mỗi tài khoản có nút «+ Thêm kênh khác» — thêm mục mới dùng CHUNG OAuth client (mỗi mục = 1 token =
+    1 kênh) rồi mở đăng nhập ngay để chọn Gmail / kênh khác (`services/test_channel_setup.add_channel`,
+    `POST /api/v6/test-channel/channels`). Trước: thêm lại cùng client chỉ cập nhật mục cũ → 1 kênh / client.
+  - Chọn kênh: «Kênh dùng để test» (hộp «Kênh test» / «Test BQ») lưu ngay khi đổi; «Test bản quyền N phim» dùng đúng
+    kênh đó và hỏi xác nhận kèm tên kênh.
 - **Phim chờ làm: phim «Đã làm» ghi rõ vì sao** (rê chuột lên nhãn / cột trạng thái ở chế độ Danh sách): «job <id> (thư mục
   work)» hoặc «films.db: job <id>» — trước 41/41 «đã làm» mà không biết do đâu (`disk_library._done_by`,
   `film_db.source_key_jobs`). Lọc mặc định «Chưa làm» ẩn phim đã làm → đổi bộ lọc «Tất cả» để thấy. **Restart + Ctrl+F5.**

@@ -1229,7 +1229,8 @@ def run_full_test_for_season(
             recheck_at="",
         )
         if auto_delete:
-            delete_test_video(video_id)
+            # 2026-12-01: KHÔNG xoá video test — cần giữ để kiểm lại Content ID sau 5 phút và tự xem từng video
+            print(f"[test-channel] {name}: bỏ qua yêu cầu xoá video test {video_id} (luôn giữ video test)", flush=True)
         return {
             "ok": True,
             "name": name,

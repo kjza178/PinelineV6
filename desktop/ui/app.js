@@ -2186,7 +2186,7 @@ let testName = null, testCh = null;
 function testPaint() {
   const it = (disk?.items || []).find((x) => x.name === testName);
   // 2026-12-01: mở không kèm phim = chỉ quản lý tài khoản kênh test (nút «Kênh test»)
-  for (const id of ["test-st-wrap", "test-autodel-wrap", "test-mark-wrap", "test-run"]) { const el = $("#" + id); if (el) el.hidden = !it; }
+  for (const id of ["test-st-wrap", "test-keep-note", "test-mark-wrap", "test-run"]) { const el = $("#" + id); if (el) el.hidden = !it; }
   if (!it) {
     $("#test-title").textContent = "Tài khoản kênh test"; $("#test-name").textContent = "Thêm / đăng nhập tài khoản YouTube dùng để test bản quyền (kênh phụ, không phải kênh đăng phim).";
     $("#test-reason").hidden = true; $("#test-link").hidden = true; $("#test-recheck").hidden = true;
@@ -2227,6 +2227,17 @@ async function testLogin(btn, pid) {
       // 2026-12-01: trình duyệt chặn 127.0.0.1 → trang lỗi nhưng thanh địa chỉ còn mã → dán vào đây (như kênh đăng phim)
       + `<p class="small">Đăng nhập xong mà trình duyệt báo <b>không mở được trang</b> (127.0.0.1 bị chặn)? Chép <b>nguyên địa chỉ trên thanh trình duyệt</b> của trang đó (có <code>code=</code>) dán vào đây:</p>`
       + `<div class="keyrow"><input id="tc-finish-url" placeholder="http://127.0.0.1:…/test-channel/callback?state=…&code=…"><button type="button" class="btn sm primary" data-tcfinish="${esc(pid)}">Hoàn tất đăng nhập</button></div>`;
+  });
+}
+// 2026-12-01: nhiều kênh test — mỗi mục tài khoản = 1 kênh; «+ Thêm kênh khác» tạo mục mới dùng chung OAuth client rồi
+// mở đăng nhập ngay (Google cho chọn Gmail / kênh khác).
+async function testAddChannel(btn) {
+  return act(btn, "", async () => {
+    const r = await api("POST", "/api/v6/test-channel/channels", { from_id: btn.dataset.addch });
+    await testLoadAccounts();
+    say(`Đã thêm «${r.project.name}» — đăng nhập bằng Gmail / kênh test khác`);
+    const lb = document.querySelector(`#test-acc button[data-login="${CSS.escape(r.project.id)}"]`);
+    if (lb) await testLogin(lb, r.project.id);
   });
 }
 async function testFinishPasted(btn) {
@@ -2271,7 +2282,8 @@ async function testLoadAccounts() {
   const all = testCh.projects || [], projs = all.filter((p) => p.connected);
   const loginRow = (p) => `<div class="use"><div><b>${esc(p.name || p.id)}</b>${p.connected ? `<span class="mut small">${esc(p.channel_title || p.email || "đã đăng nhập")}</span>` : '<span class="mut small">chưa đăng nhập</span>'}`
     + `${p.connected && p.api_enabled === false && p.enable_url ? ` <a href="#" data-ext="${esc(p.enable_url)}" class="small">Bật YouTube API ↗</a>` : ""}</div>`
-    + `<button type="button" class="btn sm" data-login="${esc(p.id)}">${p.connected ? "Đăng nhập lại" : "Đăng nhập"}</button></div>`;
+    + `<div class="row"><button type="button" class="btn sm" data-login="${esc(p.id)}">${p.connected ? "Đăng nhập lại" : "Đăng nhập"}</button>`
+    + `<button type="button" class="btn sm ghost" data-addch="${esc(p.id)}" title="Thêm kênh test khác dùng chung OAuth client này — đăng nhập bằng Gmail / kênh khác">+ Thêm kênh khác</button></div></div>`;
   const hint = '<div id="test-login-hint" class="small"></div>';
   if (!all.length) {
     box.innerHTML = '<div class="callout warn">Máy này chưa có tài khoản kênh test. Thêm một tài khoản (OAuth client của Google) bên dưới rồi bấm «Đăng nhập».</div>'
@@ -2287,7 +2299,7 @@ async function testLoadAccounts() {
   }
   let pref = ""; try { pref = localStorage.getItem("tc_preferred_project") || ""; } catch (_) { /* không có storage */ }
   if (!projs.some((p) => p.id === pref)) pref = projs.some((p) => p.id === testCh.last_connected_project) ? testCh.last_connected_project : projs[0].id;
-  box.innerHTML = `<label class="inline">Tài khoản test <select id="test-proj">${projs.map((p) => `<option value="${esc(p.id)}"${p.id === pref ? " selected" : ""}>${esc(`${p.name || p.id} — ${p.channel_title || p.email || p.id}${p.exhausted_today ? " · hết lượt hôm nay" : ""}`)}</option>`).join("")}</select></label>`
+  box.innerHTML = `<label class="inline">Kênh dùng để test <select id="test-proj">${projs.map((p) => `<option value="${esc(p.id)}"${p.id === pref ? " selected" : ""}>${esc(`${p.name || p.id} — ${p.channel_title || p.email || p.id}${p.exhausted_today ? " · hết lượt hôm nay" : ""}`)}</option>`).join("")}</select></label>`
     + (testCh.channel_limit_reached ? '<p class="err small">Kênh test đã chạm giới hạn upload hôm nay.</p>' : "")
     + `<p class="mut small">Hôm nay đã test ${testCh.today_uploads || 0} video.</p>`
     + `<details class="more"><summary>Tài khoản test (${projs.length}/${all.length} đã đăng nhập)</summary><div class="inner"><div class="uses">${all.map(loginRow).join("")}</div>${hint}`
@@ -2301,12 +2313,18 @@ function openTest(name) {
 }
 $("#test-close").addEventListener("click", () => $("#dlg-test").close());
 $("#test-acc").addEventListener("change", (e) => {
+  if (e.target.id === "test-proj") {      // 2026-12-01: chọn kênh test → nhớ ngay (cả cho «Test bản quyền N phim»)
+    try { localStorage.setItem("tc_preferred_project", e.target.value); } catch (_) { /* không có storage */ }
+    say("Sẽ test trên: " + e.target.selectedOptions[0].textContent);
+    return;
+  }
   if (e.target.id !== "test-add-file" || !e.target.files[0]) return;
   e.target.files[0].text().then((t) => { $("#test-add-json").value = t; }).catch((er) => { $("#test-add-err").textContent = "Không đọc được file: " + er.message; });
 });
 $("#test-acc").addEventListener("click", (e) => {
   const lg = e.target.closest("button[data-login]"); if (lg) return testLogin(lg, lg.dataset.login);
   const tf = e.target.closest("button[data-tcfinish]"); if (tf) return testFinishPasted(tf);
+  const ac = e.target.closest("button[data-addch]"); if (ac) return testAddChannel(ac);
   const ex = e.target.closest("[data-ext]"); if (ex) { e.preventDefault(); return openExternal(ex.dataset.ext); }
   if (e.target.closest("#test-reload")) { e.preventDefault(); return testLoadAccounts(); }
   const cd = e.target.closest("button[data-cand]"); if (cd) return testAdd(cd, { path: cd.dataset.cand });
@@ -2326,7 +2344,7 @@ $("#test-run").addEventListener("click", (e) => {
     e.currentTarget.textContent = "Đang cắt mẫu + upload…";
     say("Đang cắt mẫu 90s và đăng lên kênh test — có thể mất vài phút");
     let r;
-    try { r = await api("POST", "/test-channel/test-one", { name: it.name, title_vi: it.title_vi || "", project_id: pid, auto_delete: $("#test-autodel").checked }); }
+    try { r = await api("POST", "/test-channel/test-one", { name: it.name, title_vi: it.title_vi || "", project_id: pid }); }   // 2026-12-01: không xoá video test
     finally { $("#test-run").textContent = "Bắt đầu test"; }
     say(r.status === "testing" ? "Đã đăng mẫu — YouTube quét Content ID, kết quả tự cập nhật sau ~5 phút" : `Kết quả: ${(LIB_BLOCK[r.status] || [r.status])[0]}${r.reason ? " — " + r.reason : ""}`);
     await loadDisk(); testPaint();
@@ -2341,6 +2359,7 @@ $("#test-mark").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-mark]"); if (!b) return;
   act(b, "Đã lưu kết quả", async () => { await api("POST", "/library/set-block-status", { name: testName, status: b.dataset.mark, reason: "Người dùng đánh dấu" }); await loadDisk(); testPaint(); });
 });
+let batchCh = null;
 $("#disk-testacc").addEventListener("click", () => openTest(null));
 $("#disk-test-sel").addEventListener("click", async (e) => {
   const items = (disk?.items || []).filter((it) => diskPicked.has(it.name));
@@ -2349,14 +2368,18 @@ $("#disk-test-sel").addEventListener("click", async (e) => {
   // trang Phim cũ «🔗 Đăng nhập Kênh Test» không có ở đây)
   try {
     const st = await api("GET", "/test-channel/status");
-    if (!(st.projects || []).some((p) => p.connected)) {
+    const conn = (st.projects || []).filter((p) => p.connected);
+    if (!conn.length) {
       say("Chưa đăng nhập kênh test — đăng nhập một tài khoản rồi bấm lại «Test bản quyền»", "err");
       return openTest(null);
     }
+    let pref = ""; try { pref = localStorage.getItem("tc_preferred_project") || ""; } catch (_) { /* không có storage */ }
+    batchCh = conn.find((p) => p.id === pref) || conn[0];
   } catch (er) { say("Không đọc được kênh test: " + er.message, "err"); return; }
-  if (!confirm(`Test bản quyền ${items.length} phim trên kênh test?\n\nMỗi phim: cắt mẫu 90s, đăng «Không công khai» lên kênh test, kết quả về sau ~5 phút. Chạy nền lần lượt.`)) return;
+  const chName = `${batchCh.channel_title || batchCh.name || batchCh.id}`;
+  if (!confirm(`Test bản quyền ${items.length} phim trên kênh test «${chName}»?\n(Đổi kênh: nút «Kênh test» → «Kênh dùng để test».)\n\nMỗi phim: cắt mẫu 90s, đăng «Không công khai» lên kênh test, kết quả về sau ~5 phút. Chạy nền lần lượt.`)) return;
   act(e.currentTarget, "", async () => {
-    let pid = ""; try { pid = localStorage.getItem("tc_preferred_project") || ""; } catch (_) { /* không có storage */ }
+    const pid = batchCh.id;
     // 2026-11-27: test hàng loạt theo tài khoản test đã chọn lần trước (trước: xoay pool, dính tài khoản hết lượt)
     const r = await api("POST", "/test-channel/batch-start", { names: items.map((it) => it.name), project_id: pid,
       title_vi_map: Object.fromEntries(items.map((it) => [it.name, it.title_vi || ""])) });

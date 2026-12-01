@@ -67,6 +67,35 @@ def add_project(name: str, raw) -> dict:
     return {"id": p["id"], "name": p["name"], "client_id": cid}
 
 
+def _save(projs: list[dict]) -> None:
+    data_dir, pf = _files()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    tmp = pf.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(projs, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(pf)
+
+
+def add_channel(from_id: str, name: str = "") -> dict:
+    """2026-12-01: thêm KÊNH test mới dùng chung OAuth client của tài khoản `from_id` (mỗi mục = 1 token = 1 kênh) —
+    đăng nhập mục mới bằng Gmail / kênh khác. Trước: add_project gộp mục trùng client_id → chỉ được 1 kênh / client."""
+    projs = _load()
+    src = next((p for p in projs if p.get("id") == from_id), None)
+    if not src:
+        raise ValueError(f"không có tài khoản test «{from_id}»")
+    ids = {p.get("id") for p in projs}
+    n = 1
+    while f"proj_{n}" in ids:
+        n += 1
+    same = sum(1 for p in projs if p.get("client_id") == src.get("client_id"))
+    base = str(src.get("name") or from_id).split(" — kênh ")[0]
+    p = {"id": f"proj_{n}", "name": (name or "").strip() or f"{base} — kênh {same + 1}",
+         "client_id": src["client_id"], "client_secret": src["client_secret"]}
+    projs.append(p)
+    _save(projs)
+    print(f"[test_channel_setup] thêm kênh test {p['id']} ({p['name']}) dùng chung client của {from_id}", flush=True)
+    return {"id": p["id"], "name": p["name"], "client_id": p["client_id"]}
+
+
 def remove_project(pid: str) -> bool:
     data_dir, pf = _files()
     projs = _load()
