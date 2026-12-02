@@ -33,7 +33,16 @@ và chỉ tăng loudnorm tới mức limiter chặn ≤ 1 dB.
    «% đỉnh dồn sát trần» = limiter đè; sạch ≈ 2–3 %, limiter chặn 3–8 dB ≈ 22–25 %), in mốc giây nên nghe và
    **bước đầu tiên sinh rè**. Chạy được cho job V2/V4/V5/V6 (chỉ đọc).
 
-V6 hiện KHÔNG có bước loudnorm (V2 có từ 2026-11-13) → V6 không bị limiter đè nhưng ra ~−21 LUFS (nhỏ hơn V2 ~7 dB).
+4. **Loudnorm giới hạn theo đỉnh** (`engines/loudness.py`, gọi trong `render._ensure_mixed_audio` sau pass1 trộn):
+   `gain = min(−14 − I, trần_mẫu + MAX_GR − đỉnh_p99.9)`, trần_mẫu = TP − 1 dB (alimiter chặn đỉnh mẫu), kẹp −6…+10 dB.
+   Ghi `loudness.json` trong job (đo + quyết định); log `[render] độ to … → gain … · GIỚI HẠN THEO ĐỈNH …` khi bị chặn.
+   Khoá: `RENDER_LOUDNORM` (1), `RENDER_LOUDNORM_I` (−14), `RENDER_LOUDNORM_TP` (−1.5), `RENDER_LOUDNORM_MAX_GR` (1.0, 0–3).
+   Đổi khoá → chữ ký bản trộn đổi → trộn lại. Đo trên tín hiệu thử: kiểu cũ (tăng thẳng) «sát trần» 23–27 %;
+   kiểu mới 4–6 %, đỉnh thật −2.3 dBTP, không cắt — nhưng bản trộn đỉnh cao sẽ chỉ ~−21 LUFS (không ép to bằng limiter).
+5. `scripts/audio_ab_test.bat <job>`: thử THỰC TẾ trên job thật — xuất 5 bản nghe cùng một đoạn nhiều thoại
+   (0 thô · 1 kiểu V2 cũ · 2 mới · 3 mới MAX_GR=2 · 4 mới + nén giọng attack 3 ms) dạng .wav + .m4a vào
+   `scratch\audio_ab\<job>\`, kèm report.txt (LUFS, đỉnh thật, «sát trần», cắt cứng, mốc nên nghe). Chỉ đọc job.
+   Trên tín hiệu thử, bản 4 (nén giọng bắt nhanh) sạch nhất và to hơn bản 2 ~+1 dB — chờ nghe thật để chọn mặc định.
 
 ## Khuyên cho V2 (máy thật, phiên V2 đang sửa)
 - Trần loudnorm nên theo ĐỈNH, không chỉ theo LUFS: `gain = min(target − I, (TP_đích − 1.0) − đỉnh_mẫu_bản_mix + 1.0)`
@@ -44,5 +53,7 @@ V6 hiện KHÔNG có bước loudnorm (V2 có từ 2026-11-13) → V6 không b�
 
 ## Kiểm
 - tests/test_audio_diag.py: file sạch / bị limiter đè / cắt cứng phân biệt đúng; mono không bị hạ −3 dB; duck dùng DUCK_SC.
-- Recheck trên Windows: **Chờ** — render lại 1 job có rè (V6, chế độ duck_bgm) rồi `python scripts\audio_diag.py work\<job>`:
+- tests/test_loudness.py: công thức gain (bị chặn theo đỉnh / không / kẹp / bỏ qua), khoá config, chuẩn hoá thật không vượt trần,
+  audio_ab_test chọn đoạn nhiều thoại + chạy trọn trên job giả không ghi vào job.
+- Recheck trên Windows: **Chờ** — `scripts\audio_ab_test.bat work\<job>` rồi nghe 1 ↔ 2 ↔ 4; và — render lại 1 job có rè (V6, chế độ duck_bgm) rồi `python scripts\audio_diag.py work\<job>`:
   `mixed_audio.wav` không cắt cứng, «đỉnh sát trần» < 5 %; nghe 3 mốc nó in ra. Pass/Fail: _chưa_.

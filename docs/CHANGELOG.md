@@ -1,6 +1,11 @@
 # CHANGELOG — V6
 
 ## 2026-12-02
+- **Loudnorm giới hạn theo đỉnh cho V6** (`engines/loudness.py`): bản trộn được đưa về −14 LUFS nhưng mức tăng bị chặn
+  để limiter chỉ đè ≤ 1 dB (đỉnh p99.9, trần mẫu = TP −1 dB) — không còn kiểu tăng thẳng rồi limiter đè = rè. Bản trộn đỉnh
+  cao sẽ nhỏ hơn −14 (log ghi «GIỚI HẠN THEO ĐỈNH», xem `work/<job>/loudness.json`). Khoá RENDER_LOUDNORM / _I / _TP /
+  _MAX_GR. **Thử thực tế:** `scripts\audio_ab_test.bat work\<job>` → 5 bản nghe A/B + report trong `scratch\audio_ab\`.
+  **Restart server** (job render sau trộn lại audio).
 - **Âm thanh rè sau render — điều tra + sửa duck** (docs/fixes/2026-12-02-render-audio-re.md): đo lại chuỗi trộn. Ở V2
   rè chủ yếu do loudnorm tăng +5–8 dB rồi alimiter chặn 6–8 dB (đè ~20 % thời gian; «−1.5 dBTP» thực ra −0.5 vì alimiter
   chặn đỉnh mẫu). Phát hiện thêm: duck nền attack 5 ms làm nhạc nền méo/lụp bụp theo từng âm tiết (cả V2 + V6) → `DUCK_SC`

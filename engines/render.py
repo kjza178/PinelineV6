@@ -40,6 +40,7 @@ import importlib as _importlib
 import engines.assemble as _assemble
 import engines.media_ts as _media_ts
 import engines.sfx_lib as _sfx_lib
+import engines.loudness as _loudness
 import engines.render_fx as _render_fx
 # Server chỉ reload render mỗi lần mux; reload kèm để server (import assemble trong hàm) dùng code mới.
 _importlib.reload(_assemble)
@@ -2327,6 +2328,8 @@ def _ensure_mixed_audio(
     af_probe, used = _build_audio_filter(
         probe, work_dir, dub, no_vocals, vocals, audio_mode, voice_vol, orig_vol)
     sig = _mix_signature(probe, af_probe, total, work_dir)
+    loud_conf = _loudness.config()
+    sig["loudness"] = _loudness.signature(loud_conf)        # 2026-12-02: chuẩn hoá độ to giới hạn theo đỉnh
     need = (not mixed.exists()) or mixed.stat().st_size < 100_000
     old_sig = None
     if not need:
@@ -2382,6 +2385,24 @@ def _ensure_mixed_audio(
             pass
         raise RuntimeError(f"pass1 audio-mix lỗi: {err}")
     import os as _os
+    if loud_conf["on"]:
+        # Độ to −14 LUFS cho YouTube nhưng mức tăng bị chặn theo ĐỈNH (limiter chỉ chặn ≤ MAX_GR dB) — tăng thẳng rồi
+        # limiter đè 6–8 dB chính là tiếng rè (docs/fixes/2026-12-02-render-audio-re.md, engines/loudness.py).
+        normed = work_dir / "mixed_audio.norm.partial.wav"
+        try:
+            pl = _loudness.normalize(tmp, normed, loud_conf)
+        except (RuntimeError, OSError) as e:
+            pl = None
+            print(f"[render] chuẩn hoá độ to lỗi → giữ bản trộn gốc: {e}", flush=True)
+        if pl is not None:
+            print(f"[render] {_loudness.describe(pl)}{'' if pl['applied'] else ' · giữ nguyên'}", flush=True)
+            _loudness.write_report(work_dir / "loudness.json", pl)
+            if pl["applied"]:
+                _os.replace(normed, tmp)
+        try:
+            normed.unlink(missing_ok=True)
+        except OSError:
+            pass
     _os.replace(tmp, mixed)
     _write_mix_signature(sig_path, sig)
     print(f"[render] pass1 xong {mixed.name} ({mixed.stat().st_size/1e6:.0f} MB)", flush=True)
