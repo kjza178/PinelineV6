@@ -1,6 +1,8 @@
 """audio_ab_test.py — THỬ THỰC TẾ âm thanh trên 1 job thật: xuất nhiều bản nghe A/B + số đo (2026-12-02).
 
-Chạy:  scripts\\audio_ab_test.bat <thư mục job> [--start 600] [--dur 120]
+Chạy:  scripts\\audio_ab_test.bat                      (tự chọn job mới nhất đã có giọng Việt)
+       scripts\\audio_ab_test.bat --list               (liệt kê job dùng được)
+       scripts\\audio_ab_test.bat <tên job | thư mục job> [--start 600] [--dur 120]
        python scripts/audio_ab_test.py <thư mục job> [--start GIÂY] [--dur GIÂY] [--out THƯ_MỤC]
 
 Không đụng job: chỉ ĐỌC (video nguồn, dub_fit.wav, no_vocals.wav…, opts của job) và ghi vào
@@ -201,15 +203,81 @@ def _report(out_dir: Path, wd: Path, start: float, dur: float, mode: str, result
     print("\n" + text)
 
 
+def work_roots() -> list[Path]:
+    """Thư mục work: instance đang dùng (PINELINE_INSTANCE, mặc định v6) → env → ROOT/work."""
+    roots: list[Path] = []
+    try:
+        from core import instance as I
+        inst = I._default_instance()
+        if inst is not None:
+            roots.append(Path(inst.work_root))
+        roots.append(I.work_root_now(ROOT / "work"))
+    except Exception as e:  # noqa: BLE001
+        print(f"[ab] không đọc được instance: {e}", file=sys.stderr)
+    roots.append(ROOT / "work")
+    out: list[Path] = []
+    for r in roots:
+        if r.is_dir() and r.resolve() not in [o.resolve() for o in out]:
+            out.append(r)
+    return out
+
+
+def candidate_jobs(limit: int = 20) -> list[Path]:
+    """Job có dub_fit.wav / dub_tts.wav (đã TTS), mới nhất trước."""
+    found: list[tuple[float, Path]] = []
+    for root in work_roots():
+        for d in root.iterdir():
+            if not d.is_dir():
+                continue
+            dub = next((d / n for n in ("dub_fit.wav", "dub_tts.wav") if (d / n).is_file()), None)
+            if dub is not None:
+                found.append((dub.stat().st_mtime, d))
+    found.sort(key=lambda x: -x[0])
+    return [d for _, d in found[:limit]]
+
+
+def resolve_job(arg: str) -> Path | None:
+    """Đường dẫn → dùng luôn; tên job (hoặc một phần tên) → tìm trong thư mục work."""
+    p = Path(arg)
+    if p.is_dir():
+        return p
+    for root in work_roots():
+        if (root / arg).is_dir():
+            return root / arg
+    hits = [d for d in candidate_jobs(500) if arg.lower() in d.name.lower()]
+    return hits[0] if len(hits) == 1 else None
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Xuất các bản nghe thử A/B âm thanh từ 1 job thật")
-    ap.add_argument("job_dir")
+    ap.add_argument("job_dir", nargs="?", default="", help="tên job hoặc thư mục job (bỏ trống = job mới nhất có giọng Việt)")
+    ap.add_argument("--list", action="store_true", help="liệt kê các job dùng được rồi thoát")
     ap.add_argument("--start", type=float, default=None, help="giây bắt đầu (mặc định: đoạn nhiều thoại nhất)")
     ap.add_argument("--dur", type=float, default=120.0, help="độ dài đoạn thử (giây)")
     ap.add_argument("--out", default="", help="thư mục ra (mặc định scratch/audio_ab/<job>)")
     ap.add_argument("--mode", default="", help="ép chế độ âm nền (mặc định: theo job)")
     a = ap.parse_args(argv)
-    wd = Path(a.job_dir)
+    if a.list or not a.job_dir:
+        jobs = candidate_jobs()
+        if not jobs:
+            print(f"[ab] không thấy job nào có dub_fit.wav trong: {', '.join(map(str, work_roots())) or '(không có thư mục work)'}",
+                  file=sys.stderr)
+            return 1
+        if a.list:
+            print("Job dùng được (mới nhất trước):")
+            for d in jobs:
+                print(f"  {d.name}    ({d})")
+            print("Chạy: scripts\\audio_ab_test.bat <tên job>")
+            return 0
+        wd = jobs[0]
+        print(f"[ab] không ghi job → dùng job mới nhất đã có giọng Việt: {wd.name}\n"
+              f"     (job khác: scripts\\audio_ab_test.bat --list)", flush=True)
+    else:
+        wd = resolve_job(a.job_dir)
+        if wd is None:
+            print(f"[ab] không thấy job «{a.job_dir}» (hoặc trùng nhiều job) — xem: scripts\\audio_ab_test.bat --list",
+                  file=sys.stderr)
+            return 1
     out = Path(a.out) if a.out else ROOT / "scratch" / "audio_ab" / wd.resolve().name
     try:
         run(wd, out, a.start, a.dur, mode=a.mode or None)

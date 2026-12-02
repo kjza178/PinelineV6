@@ -112,3 +112,23 @@ def test_ab_run_on_fake_job(tmp_path):
         assert (out / f"{r['ban']}.wav").is_file() and (out / f"{r['ban']}.m4a").is_file()
     assert "Sát trần" in (out / "report.txt").read_text(encoding="utf-8")
     assert sorted(p.name for p in wd.iterdir()) == before          # không ghi gì vào job
+
+
+def test_main_without_job_picks_latest(tmp_path, monkeypatch):
+    import audio_ab_test as T
+    root = tmp_path / "work"
+    for name, t in (("old_job", 100), ("new_job", 200), ("no_dub", 300)):
+        (root / name).mkdir(parents=True)
+        if name != "no_dub":
+            f = root / name / "dub_fit.wav"
+            f.write_bytes(b"x")
+            import os
+            os.utime(f, (t, t))
+    monkeypatch.setattr(T, "work_roots", lambda: [root])
+    assert [d.name for d in T.candidate_jobs()] == ["new_job", "old_job"]
+    assert T.resolve_job("old") == root / "old_job" and T.resolve_job("job") is None
+    seen = {}
+    monkeypatch.setattr(T, "run", lambda wd, out, *a, **k: seen.setdefault("wd", wd))
+    assert T.main([]) == 0 and seen["wd"] == root / "new_job"
+    assert T.main(["--list"]) == 0
+    assert T.main(["khong_co"]) == 1
