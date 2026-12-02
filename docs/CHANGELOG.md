@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-12-02
+- **Khoá `RENDER_VOICE_FX` (full | light | off)**: chọn mức xử lý giọng Việt trước khi trộn. Đo trên giọng VieNeu thật
+  (V7.wav): bộ nén + cắt treble của `full` đổi chất giọng (null test −6.4 dB, thân giọng mỏng ~2.5 dB) mà còn làm nhỏ đi
+  0.6 LU; `off` giữ y nguyên giọng TTS, vẫn đạt −14 LUFS sạch nhờ loudnorm giới hạn theo đỉnh. Mặc định giữ `full`
+  (chờ nghe A/B: `scripts\audio_ab_test.bat` → bản `5_giong_nguyen`). Đổi khoá → job render sau trộn lại. **Restart server.**
 - **Loudnorm giới hạn theo đỉnh cho V6** (`engines/loudness.py`): bản trộn được đưa về −14 LUFS nhưng mức tăng bị chặn
   để limiter chỉ đè ≤ 1 dB (đỉnh p99.9, trần mẫu = TP −1 dB) — không còn kiểu tăng thẳng rồi limiter đè = rè. Bản trộn đỉnh
   cao sẽ nhỏ hơn −14 (log ghi «GIỚI HẠN THEO ĐỈNH», xem `work/<job>/loudness.json`). Khoá RENDER_LOUDNORM / _I / _TP /

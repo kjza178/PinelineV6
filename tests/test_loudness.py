@@ -107,7 +107,7 @@ def test_ab_run_on_fake_job(tmp_path):
     before = sorted(p.name for p in wd.iterdir())
     out = tmp_path / "ab"
     res = T.run(wd, out, dur=8)
-    assert [r["ban"] for r in res] == ["0_tron_tho", "1_cu_kieu_V2", "2_moi", "3_moi_to_hon", "4_moi_giong_nhanh"]
+    assert [r["ban"] for r in res] == ["0_tron_tho", "1_cu_kieu_V2", "2_moi", "3_moi_to_hon", "4_moi_giong_nhanh", "5_giong_nguyen"]
     for r in res:
         assert (out / f"{r['ban']}.wav").is_file() and (out / f"{r['ban']}.m4a").is_file()
     assert "Sát trần" in (out / "report.txt").read_text(encoding="utf-8")
@@ -132,3 +132,10 @@ def test_main_without_job_picks_latest(tmp_path, monkeypatch):
     assert T.main([]) == 0 and seen["wd"] == root / "new_job"
     assert T.main(["--list"]) == 0
     assert T.main(["khong_co"]) == 1
+
+
+def test_voice_fx_key(monkeypatch):
+    from engines import render as R
+    for mode, want in (("off", "anull"), ("light", "highpass=f=75"), ("", R.VOICE_FX["full"]), ("xyz", R.VOICE_FX["full"])):
+        monkeypatch.setattr(R, "cfg", lambda k, d=None, _m=mode: _m if k == "RENDER_VOICE_FX" else d)
+        assert R.voice_fx_chain() == want

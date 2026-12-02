@@ -2435,6 +2435,27 @@ def _write_mix_signature(path: Path, sig: dict) -> None:
         print(f"[render] không ghi được {path.name}: {e}", flush=True)
 
 
+# Xử lý giọng Việt trước khi trộn (khoá RENDER_VOICE_FX, 2026-12-02):
+#   full  — như cũ: lọc rumble <75 Hz + dịu xuýt −1.8 dB@6.5 kHz + nén nhẹ (makeup 1.12)
+#   light — chỉ lọc rumble <75 Hz
+#   off   — để nguyên giọng TTS (chỉ còn âm lượng RENDER_DUB_VOL) — ÍT ĐỔI GIỌNG NHẤT
+# Đo trên giọng VieNeu thật (V7.wav, LRA 1.2 LU — TTS vốn rất đều): bộ nén ép 2.5 dB TB (tối đa 5.6) làm thân giọng
+# mỏng đi ~2.5 dB so với âm xuýt, mà độ to cuối còn NHỎ hơn 0.6 LU; treble cắt xuýt của giọng vốn đã tối.
+VOICE_FX = {
+    "full": "highpass=f=75,treble=g=-1.8:f=6500,acompressor=threshold=0.14:ratio=2.2:attack=12:release=160:makeup=1.12",
+    "light": "highpass=f=75",
+    "off": "anull",
+}
+
+
+def voice_fx_chain() -> str:
+    mode = str(cfg("RENDER_VOICE_FX", "full") or "full").strip().lower()
+    if mode not in VOICE_FX:
+        print(f"[render] RENDER_VOICE_FX={mode!r} lạ → dùng full", flush=True)
+        mode = "full"
+    return VOICE_FX[mode]
+
+
 # Duck tiếng nền khi có giọng Việt (2026-12-02, điều tra «render xong âm thanh rè»): trước attack=5 ms
 # + ratio 12–14 → nền bị giật xuống ~20 dB trong 5 ms ở mỗi âm tiết và gain bám theo CAO ĐỘ giọng
 # → méo/«lụp bụp» trên nhạc nền suốt lúc thoại (đo: méo −14 dB, điều biến theo cao độ −41 dB).
@@ -2475,8 +2496,7 @@ def _build_audio_filter(cmd: list, work_dir: Path, dub: Path | None, no_vocals: 
 
     dv = dub_volume()
     st = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
-    # Lọc rumble đáy (<75Hz) + dịu âm xuýt (s/x/ch ~6.5kHz) + nén nhẹ ổn định âm lượng trong câu + chặn đỉnh 0.92
-    vo_eq = "highpass=f=75,treble=g=-1.8:f=6500,acompressor=threshold=0.14:ratio=2.2:attack=12:release=160:makeup=1.12"
+    vo_eq = voice_fx_chain()
     lim = "alimiter=limit=0.92:attack=5:release=60:level=0"
 
     if mode == "voice_only":

@@ -57,3 +57,20 @@ và chỉ tăng loudnorm tới mức limiter chặn ≤ 1 dB.
   audio_ab_test chọn đoạn nhiều thoại + chạy trọn trên job giả không ghi vào job.
 - Recheck trên Windows: **Chờ** — `scripts\audio_ab_test.bat work\<job>` rồi nghe 1 ↔ 2 ↔ 4; và — render lại 1 job có rè (V6, chế độ duck_bgm) rồi `python scripts\audio_diag.py work\<job>`:
   `mixed_audio.wav` không cắt cứng, «đỉnh sát trần» < 5 %; nghe 3 mốc nó in ra. Pass/Fail: _chưa_.
+
+## Bổ sung: đo trên giọng THẬT (V7.wav, user gửi) + khoá RENDER_VOICE_FX
+Giọng: 24 kHz mono, −19.6 LUFS, đỉnh −5.8 dBFS (crest 13 dB), LRA **1.2 LU** (TTS rất đều), im lặng tuyệt đối giữa câu,
+F0 ~238 Hz, rumble < 75 Hz −48 dB, xuýt 5–8 kHz −28 dB (giọng vốn tối/mềm), băng tần tới ~10.7 kHz.
+Từng bước render làm gì với giọng này:
+| Bước | Ảnh hưởng |
+|---|---|
+| resample 24→48 kHz | soxr: sạch (răng cưa −194 dB). Thiếu soxr (nội suy tuyến tính): răng cưa **−37 dB** — nghe được |
+| `_read_mono` chuẩn hoá | +1.9 dB tuyến tính, đỉnh −3.9 dBFS — vô hại |
+| highpass 75 Hz | phổ gần như không đổi (giọng không có rumble) nhưng đỉnh +1 dB (lệch pha) — không cần |
+| treble −1.8 dB@6.5 kHz | xuýt −0.8, «không khí» −1.5 dB — làm tối thêm giọng vốn đã tối |
+| acompressor | ép TB 2.5 dB (p90 4.4, tối đa 5.6) → trầm/thân −2.3/−2.8 dB so với xuýt = đổi chất giọng; độ to cuối còn **nhỏ hơn 0.6 LU** |
+| Tổng `full` so với gốc (null test, đã bù âm lượng) | phần bị đổi **−6.4 dB** (rất lớn); `off`: −152 dB (y nguyên) |
+Mix thử (giọng V7 lặp 60 s + nhạc, duck): mọi bản đều đạt −14.0 LUFS, đỉnh thật −2.4…−2.9 dBTP, không cắt —
+giọng TTS thật có đỉnh thấp nên loudnorm giới hạn theo đỉnh vẫn đủ chỗ (bản `off` chỉ cần +2.0 dB).
+→ Thêm khoá **`RENDER_VOICE_FX`**: `full` (mặc định, như cũ) · `light` (chỉ highpass 75) · `off` (không xử lý giọng —
+ít ảnh hưởng nhất). `scripts/audio_ab_test` thêm bản `5_giong_nguyen` (= off) để nghe so với `2_moi`.
