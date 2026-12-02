@@ -113,3 +113,11 @@ def test_edge_fades_long_on_abrupt_tail():
     z = np.r_[np.ones(SR, np.float32) * 0.3, np.zeros(SR // 50, np.float32)]   # đã tắt (20 ms lặng) → fade 6 ms
     w = _edge_fades(z.copy(), SR)
     assert abs(w[SR - 10] - 0.3) < 1e-6                                       # tiếng không bị fade
+
+
+def test_source_stage_blamed_first(tmp_path):
+    import audio_diag
+    src = {"file": "source.mp4", "nguon": True, "mau_cat_cung": 50, "doan_dinh_phang": 0, "pct_bi_limiter_de": 3.0}
+    mix = {"file": "mixed_audio.wav", "mau_cat_cung": 0, "doan_dinh_phang": 0, "pct_bi_limiter_de": 20.0}
+    assert audio_diag.stage_summary([src, mix]).startswith("Rè CÓ SẴN trong tiếng gốc")
+    assert audio_diag.stage_summary([dict(src, mau_cat_cung=0), mix]) == "Rè bắt đầu ở: mixed_audio.wav"

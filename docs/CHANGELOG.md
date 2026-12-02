@@ -1,6 +1,8 @@
 # CHANGELOG — V6
 
 ## 2026-12-02
+- `scripts/audio_diag.py` đo thêm **tiếng gốc của video nguồn** (và no_vocals.wav nếu có): rè có sẵn trong phim gốc → kết luận
+  «Rè CÓ SẴN trong tiếng gốc» (chế độ duck chưa tách giọng trộn nguyên tiếng gốc — gồm cả giọng Trung — vào nền).
 - **Rè/vỡ ở MỘT SỐ ĐOẠN**: `scripts/audio_diag.py <job>` giờ soi từng câu TTS (cắt đỉnh / nhám / đầu-đuôi cụt) và in mốc giờ
   + lời thoại; mốc rè của output kèm câu đang phát. Ghép câu: đầu/đuôi cụt → fade 25 ms (trước 6 ms nghe «tặc»), câu bị cắt
   trần được fade lại. AAC/ffmpeg đã loại trừ (audio mã hoá 1 lần). Fix log: docs/fixes/2026-12-02-render-audio-re.md.

@@ -139,9 +139,14 @@ def verdict(r: dict) -> list[str]:
     tp = r["true_peak_dbtp"]
     if tp is not None and tp > -1.0:
         out.append(f"Đỉnh thật {tp} dBTP > −1 → khi YouTube nén lại dễ vỡ (alimiter chỉ chặn đỉnh MẪU, không chặn đỉnh thật).")
-    if r["lufs"] is not None and r["lufs"] < -20 and not r["file"].startswith("dub_"):
+    if r["lufs"] is not None and r["lufs"] < -20 and not r["file"].startswith("dub_") \
+            and not r.get("nguon"):
         out.append(f"Nhỏ: {r['lufs']} LUFS (YouTube ~ −14) — tăng giọng/duck sâu hơn, đừng tăng bằng limiter.")
     return out or ["Sạch: không cắt cứng, limiter gần như không làm việc."]
+
+
+def _is_source(r: dict) -> bool:
+    return bool(r.get("nguon"))
 
 
 def stage_summary(results: list[dict], clips: dict | None = None) -> str:
@@ -153,6 +158,9 @@ def stage_summary(results: list[dict], clips: dict | None = None) -> str:
                 f"Đọc lại các câu đó (nút «Đọc lại câu» trong chi tiết job).")
     for r in results:
         if r["mau_cat_cung"] or r["doan_dinh_phang"] > 20 or r["pct_bi_limiter_de"] >= PINNED_BAD:
+            if _is_source(r):
+                return (f"Rè CÓ SẴN trong tiếng gốc ({r['file']}) — chế độ duck trộn nguyên tiếng gốc vào nền: "
+                        f"chạy «Tách giọng» (Demucs) để duck dùng no_vocals.wav, hoặc đổi chế độ âm nền.")
             return f"Rè bắt đầu ở: {r['file']}"
     return "Không bước nào cắt cứng / bị limiter đè nặng — nếu vẫn nghe rè, nghe các mốc trên (có thể do duck nền hoặc giọng TTS)."
 
@@ -251,7 +259,16 @@ def main(argv=None) -> int:
     ap.add_argument("--no-rough", action="store_true", help="soi câu nhưng bỏ đo độ nhám (nhanh hơn)")
     a = ap.parse_args(argv)
     wd = Path(a.job_dir)
-    files = [wd / n for n in ("dub_fit.wav", "dub_tts.wav", "mixed_audio.wav")]
+    files = []
+    try:                                            # audio NGUỒN (tiếng gốc) — rè có sẵn trong phim gốc?
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from engines.source_preflight import resolve_source_video
+        src = resolve_source_video(wd)
+        if src:
+            files.append(Path(src))
+    except Exception as e:  # noqa: BLE001
+        print(f"[audio_diag] không tìm được video nguồn: {e}", file=sys.stderr)
+    files += [wd / n for n in ("no_vocals.wav", "dub_fit.wav", "dub_tts.wav", "mixed_audio.wav")]
     files += sorted(wd.glob("output*.mp4"))
     files = [f for f in files if f.is_file()]
     clips = {"n": 0, "bad": []}
@@ -269,6 +286,8 @@ def main(argv=None) -> int:
         except (RuntimeError, OSError) as e:
             print(f"[audio_diag] {f.name}: {e}", file=sys.stderr)
             continue
+        r["nguon"] = f.name not in ("no_vocals.wav", "dub_fit.wav", "dub_tts.wav", "mixed_audio.wav") \
+            and not f.name.startswith("output")
         r["ket_luan"] = verdict(r)
         results.append(r)
     if a.json:
