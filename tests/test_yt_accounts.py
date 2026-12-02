@@ -240,3 +240,27 @@ def test_skip_current_upload_stops_chunk_loop(monkeypatch):
     monkeypatch.setattr(ap, "is_any_job_uploading", lambda: (False, None))
     monkeypatch.setattr(ap, "get_auto_state", lambda: {})
     assert ap.request_skip_current_upload()["ok"] is False
+
+
+def test_test_channel_clients_hidden_from_main_channels(store, monkeypatch):
+    """2026-12-02: tài khoản «Kênh test» không còn lẫn vào khung «Kênh YouTube» (kênh đăng phim)."""
+    import tools.test_channel as tc
+    pf = store / "projects.json"
+    pf.write_text(json.dumps([
+        {"id": "proj_1", "name": "Test A", "client_id": "555-a.apps.googleusercontent.com", "client_secret": "s"},
+        {"id": "proj_2", "name": "Test B", "client_id": "666-b.apps.googleusercontent.com", "client_secret": "s"},
+        {"id": "proj_3", "name": "Test C", "client_id": "111-abc.apps.googleusercontent.com", "client_secret": "s"}]),
+        encoding="utf-8")
+    monkeypatch.setattr(tc, "PROJECTS_FILE", pf)
+    ya.save_client(_cj(111), name="Project A")
+    infos = {c["key"]: c for c in ya.clients_info()}
+    assert set(infos) == {"111"}                                     # không còn «Kênh test · …»
+    assert infos["111"]["test_channel"] == ["Test C"]               # client trùng tài khoản kênh test → cảnh báo
+    d = ya._read()                                                  # kênh chính CŨ đã thêm bằng client kênh test
+    d["accounts"].append({"id": "UCO", "title": "Kênh cũ", "client_key": "tc:proj_1"})
+    d["accounts"].append({"id": "UCA", "title": "Kênh A", "client_key": "111"})
+    ya._write(d)
+    assert set(c["key"] for c in ya.clients_info()) == {"111", "tc:proj_1"}   # vẫn hiện để không mất đăng nhập
+    assert ya._client_config("http://x/", "tc:proj_1")[1] == "tc:proj_1"
+    with pytest.raises(ValueError, match="thêm client mới"):         # không tự chọn tc:proj_2 cho kênh mới
+        ya._client_config("http://x/", None)

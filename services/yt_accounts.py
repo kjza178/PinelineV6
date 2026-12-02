@@ -3,8 +3,8 @@
 Thay cho thư mục ngoài `yt_uploader\\accounts` (máy mới không có): đăng nhập Google ngay trong app, mỗi lần thêm 1 kênh.
   data/yt_accounts/accounts.json   [{id, channel_id, title, thumb, email, project_id, added_at}], + "default"
   data/yt_accounts/tokens/<id>.json token OAuth (refresh_token) — KHÔNG commit (gitignore data/yt_accounts/)
-OAuth client: data/yt_accounts/client_secret.json (tải từ Google Cloud) nếu có, không thì dùng chung project của
-«Kênh test» (data/test_channel/projects.json). Đăng video: agents.auto_publisher.get_youtube_service(id) → service(id).
+OAuth client: data/yt_accounts/clients/*.json + client_secret.json. Client của «Kênh test» (data/test_channel/
+projects.json) KHÔNG hiện / không tự chọn cho kênh mới (2026-12-02) — chỉ giữ cho kênh chính cũ đang dùng. Đăng video: agents.auto_publisher.get_youtube_service(id) → service(id).
 """
 from __future__ import annotations
 
@@ -124,8 +124,31 @@ def _web(c: dict, redirect_uri: str) -> dict:
                     "token_uri": "https://oauth2.googleapis.com/token", "redirect_uris": [redirect_uri]}}
 
 
+def _test_projects() -> list[dict]:
+    try:
+        import tools.test_channel as tc
+        projs = json.loads(tc.PROJECTS_FILE.read_text(encoding="utf-8")) if tc.PROJECTS_FILE.is_file() else []
+        return [p for p in projs if isinstance(p, dict)]
+    except Exception as e:  # noqa: BLE001
+        print(f"[yt-accounts] đọc project kênh test lỗi: {e}", flush=True)
+        return []
+
+
+def _visible_clients() -> list[dict]:
+    """2026-12-02: client hiện ở khung «Kênh YouTube» (kênh ĐĂNG phim) + dùng khi tự chọn client cho kênh mới.
+    Trước: gộp luôn mọi tài khoản «Kênh test» (key tc:…) → lẫn kênh test với kênh chính. Nay client kênh test chỉ còn
+    hiện khi một kênh chính ĐANG dùng nó (kênh thêm từ trước — giữ để đăng nhập không hỏng)."""
+    used = set()
+    for a in _read()["accounts"]:
+        for k in (a.get("client_key"), a.get("project_id")):
+            if k:
+                used.update({k, f"tc:{k}"})
+    return [c for c in _clients() if c["source"] != "test_channel" or c["key"] in used]
+
+
 def _clients() -> list[dict]:
-    """[{key, name, client_id, client_secret, source}] — mọi OAuth client dùng được."""
+    """[{key, name, client_id, client_secret, source}] — mọi OAuth client dùng được (kể cả của Kênh test, để kênh
+    chính cũ đã thêm bằng client đó vẫn đăng nhập lại được). Danh sách hiện cho user: _visible_clients()."""
     out: list[dict] = []
     if CLIENTS.is_dir():
         for f in sorted(CLIENTS.glob("*.json")):
@@ -144,20 +167,15 @@ def _clients() -> list[dict]:
                 out.append({"key": "default", "name": "client_secret.json", **c, "source": "app"})
         except (OSError, ValueError) as e:
             print(f"[yt-accounts] client_secret.json hỏng: {e}", flush=True)
-    try:
-        import tools.test_channel as tc
-        projs = json.loads(tc.PROJECTS_FILE.read_text(encoding="utf-8")) if tc.PROJECTS_FILE.is_file() else []
-        for p in projs:
-            if p.get("client_id") and p.get("client_secret") and not any(x["client_id"] == p["client_id"] for x in out):
-                out.append({"key": f"tc:{p['id']}", "name": f"Kênh test · {p.get('name') or p['id']}",
-                            "client_id": p["client_id"], "client_secret": p["client_secret"], "source": "test_channel"})
-    except Exception as e:  # noqa: BLE001
-        print(f"[yt-accounts] đọc project kênh test lỗi: {e}", flush=True)
+    for p in _test_projects():
+        if p.get("client_id") and p.get("client_secret") and not any(x["client_id"] == p["client_id"] for x in out):
+            out.append({"key": f"tc:{p['id']}", "name": f"Kênh test · {p.get('name') or p['id']}",
+                        "client_id": p["client_id"], "client_secret": p["client_secret"], "source": "test_channel"})
     return out
 
 
 def _client_by_key(key: str | None) -> dict:
-    cs = _clients()
+    cs = _clients() if key else _visible_clients()
     if not cs:
         raise ValueError("Chưa có OAuth client Google — thêm file JSON ở khung «Kênh YouTube» (mỗi kênh 1 client).")
     if not key:
@@ -213,12 +231,16 @@ def remove_client(key: str) -> dict:
 
 def clients_info() -> list[dict]:
     accs = _read()["accounts"]
+    tps = _test_projects()
     return [{"key": c["key"], "name": c["name"], "source": c["source"], "client_tail": c["client_id"].split("-")[0][-6:],
-             "used_by": [a.get("title") for a in accs if a.get("client_key") == c["key"]]} for c in _clients()]
+             "used_by": [a.get("title") for a in accs if a.get("client_key") == c["key"]],
+             # client này CŨNG là tài khoản Kênh test → cảnh báo trên UI (một client cho 2 việc dễ nhầm)
+             "test_channel": [p.get("name") or p.get("id") for p in tps if p.get("client_id") == c["client_id"]]}
+            for c in _visible_clients()]
 
 
 def client_info() -> dict:
-    cs = _clients()
+    cs = _visible_clients()
     return {"ok": True, "n": len(cs)} if cs else {"ok": False, "error": "Chưa có OAuth client Google"}
 
 

@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-12-02
+- **Tách Kênh test khỏi kênh đăng phim**: khung «Kênh YouTube» (Phim đã làm) trước gộp luôn mọi tài khoản «Kênh test»
+  (dòng «Kênh test · …») vào danh sách OAuth client và có thể tự chọn chúng cho kênh mới → lẫn lộn. Nay chỉ hiện client
+  của kênh đăng phim; client kênh test chỉ còn hiện nếu một kênh chính cũ đang dùng (giữ đăng nhập). Client trùng tài khoản
+  Kênh test bị gắn cảnh báo «cũng là Kênh test: …» (`yt_accounts._visible_clients`). **Restart server + Ctrl+F5.**
 - **Phim đã làm → Đăng YouTube: chọn NHIỀU kênh một lượt** (trước: ô «Kênh» chỉ chọn 1). Ô «Kênh» thành danh sách tick
   (Chọn hết / Chỉ kênh ★, nhớ lựa chọn trên máy); «Đăng phim đã chọn» và nút «Đăng YouTube» từng dòng xếp đăng mỗi phim
   lên MỖI kênh đã tick (backend sẵn có: `yt_uploads[kênh]`, kênh đã có phim thì bỏ qua). Chỉ sửa desktop/ui

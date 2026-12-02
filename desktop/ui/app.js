@@ -1860,8 +1860,8 @@ function paintYtAcc() {
   const free = cls.filter((c) => !(c.used_by || []).length);
   // 2026-11-21: mỗi kênh một OAuth client (Google Cloud project) riêng — chọn client khi thêm kênh
   const pick = cls.length ? `<select id="yt-client-pick" title="OAuth client dùng cho kênh sắp thêm">${cls.map((c) =>
-      `<option value="${esc(c.key)}"${free[0] && c.key === free[0].key ? " selected" : ""}>${esc(c.name)} · …${esc(c.client_tail)}${(c.used_by || []).length ? ` (đã dùng: ${esc(c.used_by.join(", "))})` : " (chưa dùng)"}</option>`).join("")}</select>` : "";
-  box.innerHTML = `<div class="yt-head"><b>Kênh YouTube</b><span class="sub">${accs.length ? `${accs.length} kênh · ★ = kênh mặc định` : "Chưa có kênh"} · mỗi kênh nên có OAuth client riêng</span>
+      `<option value="${esc(c.key)}"${free[0] && c.key === free[0].key ? " selected" : ""}>${esc(c.name)} · …${esc(c.client_tail)}${(c.used_by || []).length ? ` (đã dùng: ${esc(c.used_by.join(", "))})` : " (chưa dùng)"}${(c.test_channel || []).length ? " · cũng là Kênh test" : ""}</option>`).join("")}</select>` : "";
+  box.innerHTML = `<div class="yt-head"><b>Kênh YouTube</b><span class="sub">${accs.length ? `${accs.length} kênh · ★ = kênh mặc định` : "Chưa có kênh"} · mỗi kênh nên có OAuth client riêng · kênh để đăng phim (Kênh test của Test bản quyền quản lý riêng ở Phim chờ làm → «Kênh test»)</span>
       <span class="grow"></span>${pick}<button type="button" class="btn sm primary" data-yt="add"${cls.length ? "" : " disabled"}>+ Thêm kênh</button></div>
     ${ytAcc.error ? `<p class="err small">${esc(ytAcc.error)}</p>` : ""}
     <div id="yt-finish" class="yt-client" hidden></div>
@@ -1872,7 +1872,7 @@ function paintYtAcc() {
       <button type="button" class="btn sm ghost danger" data-yt="remove">Gỡ</button></div>`).join("")}</div>
     <details class="more yt-cl"${cls.length ? "" : " open"}><summary>OAuth client (${cls.length}) — ${free.length} chưa gán kênh · + thêm client</summary>
       <div class="yt-list">${cls.map((c) => `<div class="yt-ch" data-client="${esc(c.key)}"><span class="t"><b>${esc(c.name)}</b>
-        <span class="mut small">…${esc(c.client_tail)} · ${(c.used_by || []).length ? "→ " + esc(c.used_by.join(", ")) : "chưa gán kênh"}</span></span>
+        <span class="mut small">…${esc(c.client_tail)} · ${(c.used_by || []).length ? "→ " + esc(c.used_by.join(", ")) : "chưa gán kênh"}${(c.test_channel || []).length ? ` · <span class="warn" title="Client này cũng đang là tài khoản của Kênh test (Test bản quyền). Nên dùng client riêng cho kênh đăng phim.">cũng là Kênh test: ${esc(c.test_channel.join(", "))}</span>` : ""}</span></span>
         ${c.source === "app" && !(c.used_by || []).length ? '<button type="button" class="btn sm ghost danger" data-yt="rmclient">Gỡ</button>' : ""}</div>`).join("")}</div>
       ${ytClientForm()}</details>`;
   const jp = $("#job-pub");
