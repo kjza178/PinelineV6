@@ -73,3 +73,43 @@ def test_duck_is_soft(tmp_path, monkeypatch):
         assert R.DUCK_SC in af
         assert "attack=5:" not in af.split("sidechaincompress")[1].split("[")[0]
     assert "attack=25" in R.DUCK_SC and "knee=" in R.DUCK_SC
+
+
+def test_scan_clips_finds_bad_sentences(tmp_path):
+    import json
+    import audio_diag
+    rng = np.random.default_rng(0)
+    clean = _speechy(3, seed=5) * 0.5
+    f = int(SR * 0.03)
+    clean[:f] *= np.linspace(0, 1, f)
+    clean[-f:] *= np.linspace(1, 0, f)
+    bad = {"6": np.clip(clean * 4, -1, 1),                                                   # cắt đỉnh
+           "7": clean + np.where(np.abs(clean) > 0.05, rng.standard_normal(len(clean)) * 0.15, 0),  # nhám
+           "8": np.r_[clean[:-SR // 10], np.full(SR // 10, 0.3, np.float32)]}                # đuôi cụt (dừng giữa âm)
+    (tmp_path / "tts").mkdir()
+    rows, t = [], 0.0
+    for i in range(9):
+        a = bad.get(str(i), clean).astype(np.float32)
+        p = tmp_path / "tts" / f"seg_{i:04d}.wav"
+        sf.write(p, a, SR, subtype="PCM_16")
+        rows.append({"i": i, "start": t, "end": t + 3, "audio": f"Z:/may_khac/tts/seg_{i:04d}.wav", "vi": f"câu {i}"})
+        t += 3.5
+    (tmp_path / "tts.json").write_text(json.dumps(rows), encoding="utf-8")
+    (tmp_path / "tts_fit.json").write_text(json.dumps(rows), encoding="utf-8")
+    r = audio_diag.scan_clips(tmp_path)
+    got = {b["i"]: " ".join(b["ly_do"]) for b in r["bad"]}
+    assert r["n"] == 9 and set(got) == {6, 7, 8}
+    assert "cắt đỉnh" in got[6] and "nhám" in got[7] and "đuôi cụt" in got[8]
+    assert audio_diag.stage_summary([], r).startswith("Rè/vỡ từ TTS: 2 câu")
+    assert audio_diag.sentence_at(tmp_path, "0:00:25") == "câu 7: câu 7"
+
+
+def test_edge_fades_long_on_abrupt_tail():
+    from engines.assemble import _edge_fades
+    x = np.ones(SR, np.float32) * 0.3
+    y = _edge_fades(x.copy(), SR)
+    assert y[0] == 0 and y[-1] == 0
+    assert y[-int(SR * 0.02)] < 0.3 * 0.9          # đuôi cụt → fade 25 ms (6 ms thì chỗ này còn nguyên 0.3)
+    z = np.r_[np.ones(SR, np.float32) * 0.3, np.zeros(SR // 50, np.float32)]   # đã tắt (20 ms lặng) → fade 6 ms
+    w = _edge_fades(z.copy(), SR)
+    assert abs(w[SR - 10] - 0.3) < 1e-6                                       # tiếng không bị fade

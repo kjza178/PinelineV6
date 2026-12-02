@@ -73,12 +73,28 @@ def _read_mono(path: str, target_sr: int) -> np.ndarray:
     peak = float(np.max(np.abs(wav))) if len(wav) else 0.0
     if peak > 0.90:
         wav = (wav * (0.90 / peak)).astype(np.float32)
-    # micro-fade 6ms đầu/cuối mỗi clip chống bụp/tách ở ranh giới ghép câu
-    fade_n = min(int(target_sr * 0.006), len(wav) // 4)
-    if fade_n >= 4:
-        ramp = np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
-        wav[:fade_n] *= ramp
-        wav[-fade_n:] *= ramp[::-1]
+    return _edge_fades(wav, target_sr)
+
+
+def _edge_fades(wav: np.ndarray, sr: int) -> np.ndarray:
+    """Fade đầu/cuối clip chống bụp/tách ở ranh giới ghép câu. 6 ms khi clip đã tắt dần; đầu/đuôi CỤT (TTS dừng
+    giữa âm, hoặc câu runaway bị cắt trần) thì 6 ms vẫn nghe «tặc» → fade dài 25 ms (2026-12-02, đo V7.wav:
+    10 ms cuối còn biên độ 0.25)."""
+    n = len(wav)
+    if n < 16:
+        return wav
+    edge = max(1, int(sr * 0.003))
+    for head in (True, False):
+        seg = wav[:edge] if head else wav[-edge:]
+        abrupt = float(np.max(np.abs(seg))) > 0.05
+        f = min(int(sr * (0.025 if abrupt else 0.006)), n // 4)
+        if f < 4:
+            continue
+        ramp = np.linspace(0.0, 1.0, f, dtype=np.float32)
+        if head:
+            wav[:f] *= ramp
+        else:
+            wav[-f:] *= ramp[::-1]
     return wav
 
 
@@ -359,7 +375,7 @@ def assemble_fit(work_dir: str | Path, sr: int = 48000, max_speed: float | None 
             if truncated and len(wav):
                 # wav đã nén theo ratio → trần cũng phải chia ratio (khớp compute_fit_placements)
                 cut = dur / ratio if ratio > 1.001 else dur
-                wav = wav[: max(1, int(round(cut * sr)))]
+                wav = _edge_fades(wav[: max(1, int(round(cut * sr)))].copy(), sr)   # cắt trần → fade lại đuôi
 
             start_s = int(round(start * sr))
             if start_s < written:

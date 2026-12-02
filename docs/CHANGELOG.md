@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-12-02
+- **Rè/vỡ ở MỘT SỐ ĐOẠN**: `scripts/audio_diag.py <job>` giờ soi từng câu TTS (cắt đỉnh / nhám / đầu-đuôi cụt) và in mốc giờ
+  + lời thoại; mốc rè của output kèm câu đang phát. Ghép câu: đầu/đuôi cụt → fade 25 ms (trước 6 ms nghe «tặc»), câu bị cắt
+  trần được fade lại. AAC/ffmpeg đã loại trừ (audio mã hoá 1 lần). Fix log: docs/fixes/2026-12-02-render-audio-re.md.
+  Job TTS sau ghép lại mới có fade mới (không cần restart nếu render chạy tiến trình con; an toàn: **restart server**).
 - **Khoá `RENDER_VOICE_FX` (full | light | off)**: chọn mức xử lý giọng Việt trước khi trộn. Đo trên giọng VieNeu thật
   (V7.wav): bộ nén + cắt treble của `full` đổi chất giọng (null test −6.4 dB, thân giọng mỏng ~2.5 dB) mà còn làm nhỏ đi
   0.6 LU; `off` giữ y nguyên giọng TTS, vẫn đạt −14 LUFS sạch nhờ loudnorm giới hạn theo đỉnh. Mặc định giữ `full`

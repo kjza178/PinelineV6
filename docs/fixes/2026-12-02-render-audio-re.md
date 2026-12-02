@@ -74,3 +74,19 @@ Mix thử (giọng V7 lặp 60 s + nhạc, duck): mọi bản đều đạt −1
 giọng TTS thật có đỉnh thấp nên loudnorm giới hạn theo đỉnh vẫn đủ chỗ (bản `off` chỉ cần +2.0 dB).
 → Thêm khoá **`RENDER_VOICE_FX`**: `full` (mặc định, như cũ) · `light` (chỉ highpass 75) · `off` (không xử lý giọng —
 ít ảnh hưởng nhất). `scripts/audio_ab_test` thêm bản `5_giong_nguyen` (= off) để nghe so với `2_moi`.
+
+## Bổ sung 2: rè/vỡ «ở MỘT SỐ ĐOẠN» — có phải do ffmpeg?
+Loại trừ / xác nhận từng nghi phạm cục bộ:
+- **Mã hoá AAC (ffmpeg)**: không — audio mã hoá MỘT lần cho cả phim (`_run_chunked` chỉ chia khúc HÌNH), không có mối nối
+  AAC giữa khúc. AAC 192k của ffmpeg không tạo rè; chỉ «vỡ» khi đầu vào đã bị limiter đè / đỉnh thật > 0 (đã xử lý ở trên).
+- **Câu TTS lỗi ngay trong file câu** (rất có thể là thủ phạm): model gen quá to (cắt đỉnh) hoặc giọng nhám/méo ở vài câu.
+  `clone_tts.fix_glitches` có sẵn bộ đo «nhám» nhưng KHÔNG ở đâu gọi → câu lỗi đi thẳng vào video.
+- **Đầu/đuôi câu cụt**: V7.wav (user gửi) dừng giữa âm (10 ms cuối biên độ 0.25). Fade 6 ms của `_read_mono` quá ngắn → «tặc»
+  ở ranh giới câu; câu runaway bị cắt trần (`assemble_fit`) thì MẤT luôn fade (cắt sau khi fade).
+- Tiếng gốc hỏng (nguồn Hongguo) / `aresample async` bù timestamp: chỉ ảnh hưởng nền ở chế độ duck không có no_vocals.
+
+Sửa:
+- `assemble._edge_fades`: đầu/đuôi cụt (3 ms biên > 0.05) → fade 25 ms (6 ms nếu đã tắt dần); fade lại SAU khi cắt trần runaway.
+- `scripts/audio_diag.py` soi TỪNG CÂU TTS: cắt đỉnh / nhám (ngưỡng như fix_glitches: max(0.06, 1.8×trung vị)) / đầu-đuôi
+  cụt, in mốc giờ trong video + lời thoại; mốc «nên nghe» của các file kèm câu đang phát. Có câu cắt đỉnh/nhám → kết luận
+  «Rè/vỡ từ TTS … không phải do ffmpeg» → đọc lại câu đó (nút «Đọc lại câu»).

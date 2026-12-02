@@ -9,6 +9,12 @@ Mỗi file: độ to (LUFS), đỉnh thật (dBTP), đỉnh mẫu, số mẫu C�
 và «% thời gian bị limiter đè» (khối 50 ms có đỉnh dồn sát trần của file — dấu hiệu limiter làm việc liên tục
 = méo/rè), kèm các mốc giây tệ nhất để mở nghe.
 Đọc kết luận: bước ĐẦU TIÊN có cắt cứng / bị đè nhiều là nơi sinh ra rè.
+
+Thêm (2026-12-02): soi TỪNG CÂU TTS (tts.json) — rè/vỡ «ở một số đoạn» thường do vài câu TTS lỗi chứ không do ffmpeg:
+  - cắt đỉnh  : câu TTS có mẫu ≥ 0.999 / đỉnh phẳng (model gen quá to → vỡ ngay trong file câu);
+  - nhám      : độ nhám khung có cao độ (engines.clone_tts._roughness) > max(0.06, 1.8 × trung vị) = giọng rè/méo;
+  - đầu/đuôi cụt: 3 ms đầu/cuối còn biên độ > 0.05 (TTS dừng giữa âm → «tặc» ở ranh giới câu).
+Mỗi câu nghi lỗi in mốc giờ trong video (theo tts_fit.json) + lời thoại để mở nghe / đọc lại câu đó.
 """
 from __future__ import annotations
 
@@ -138,12 +144,102 @@ def verdict(r: dict) -> list[str]:
     return out or ["Sạch: không cắt cứng, limiter gần như không làm việc."]
 
 
-def stage_summary(results: list[dict]) -> str:
-    """Bước ĐẦU TIÊN có cắt cứng / bị đè nặng = nơi sinh ra rè."""
+def stage_summary(results: list[dict], clips: dict | None = None) -> str:
+    """Bước ĐẦU TIÊN có cắt cứng / bị đè nặng = nơi sinh ra rè (câu TTS lỗi xếp trước cả dub_fit)."""
+    bad = (clips or {}).get("bad") or []
+    hard = [b for b in bad if any(w.startswith(("cắt đỉnh", "nhám")) for w in b["ly_do"])]
+    if hard:
+        return (f"Rè/vỡ từ TTS: {len(hard)} câu lỗi ngay trong file câu (cắt đỉnh / nhám) — không phải do ffmpeg. "
+                f"Đọc lại các câu đó (nút «Đọc lại câu» trong chi tiết job).")
     for r in results:
         if r["mau_cat_cung"] or r["doan_dinh_phang"] > 20 or r["pct_bi_limiter_de"] >= PINNED_BAD:
             return f"Rè bắt đầu ở: {r['file']}"
     return "Không bước nào cắt cứng / bị limiter đè nặng — nếu vẫn nghe rè, nghe các mốc trên (có thể do duck nền hoặc giọng TTS)."
+
+
+CLIP_ROUGH_ABS, CLIP_ROUGH_REL = 0.06, 1.8          # = clone_tts.fix_glitches
+
+
+def _hms(t: float) -> str:
+    t = int(max(0.0, t))
+    return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}"
+
+
+def scan_clips(wd: Path, rough: bool = True) -> dict:
+    """Soi từng clip TTS của job. Trả {"n": số câu, "bad": [{i, t, vi, ly_do}], "median_rough": …}."""
+    import soundfile as sf
+    try:
+        clips = json.loads((wd / "tts.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"n": 0, "bad": [], "median_rough": None}
+    fit = {}
+    try:
+        fit = {int(r["i"]): float(r["start"]) for r in json.loads((wd / "tts_fit.json").read_text(encoding="utf-8"))}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    rough_fn = None
+    if rough:
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from engines.clone_tts import _roughness as rough_fn
+        except Exception as e:  # noqa: BLE001
+            print(f"[audio_diag] không đo được độ nhám ({e}) → bỏ phần nhám", file=sys.stderr)
+    rows, scores = [], {}
+    for c in clips:
+        f = Path(str(c.get("audio") or ""))
+        if not f.is_absolute() and (wd / f).is_file():
+            f = wd / f
+        elif not f.is_file() and (wd / "tts" / f.name).is_file():
+            f = wd / "tts" / f.name                     # job chép sang máy/ổ khác: đường dẫn cũ trong tts.json
+        if not f.is_file():
+            continue
+        try:
+            a, sr = sf.read(str(f), dtype="float32", always_2d=True)
+        except (OSError, RuntimeError) as e:
+            print(f"[audio_diag] đọc {f.name} lỗi: {e}", file=sys.stderr)
+            continue
+        a = np.abs(a).max(1)
+        if not len(a):
+            continue
+        why = []
+        n_clip = int((a >= 0.999).sum())
+        if n_clip:
+            why.append(f"cắt đỉnh {n_clip} mẫu")
+        edge = max(1, int(sr * 0.003))
+        if a[:edge].max() > 0.05:
+            why.append("đầu cụt")
+        if a[-edge:].max() > 0.05:
+            why.append("đuôi cụt")
+        i = int(c.get("i", -1))
+        if rough_fn is not None:
+            try:
+                scores[i] = float(rough_fn(f))
+            except Exception as e:  # noqa: BLE001
+                print(f"[audio_diag] nhám {f.name}: {e}", file=sys.stderr)
+        rows.append((i, fit.get(i, float(c.get("start") or 0)), str(c.get("vi") or ""), why))
+    med = float(np.median(list(scores.values()))) if scores else None
+    thr = max(CLIP_ROUGH_ABS, (med or 0) * CLIP_ROUGH_REL)
+    bad = []
+    for i, t, vi, why in rows:
+        if i in scores and scores[i] > thr:
+            why = why + [f"nhám {scores[i]:.3f} (ngưỡng {thr:.3f})"]
+        if why:
+            bad.append({"i": i, "t": _hms(t), "t_s": round(t, 2), "vi": vi[:80], "ly_do": why})
+    bad.sort(key=lambda b: b["t_s"])
+    return {"n": len(rows), "bad": bad, "median_rough": None if med is None else round(med, 4)}
+
+
+def sentence_at(wd: Path, hms: str) -> str:
+    """Lời thoại đang phát ở mốc h:mm:ss (tts_fit.json) — để biết mốc rè thuộc câu nào."""
+    try:
+        h, m, s_ = (int(x) for x in hms.split(":"))
+        t = h * 3600 + m * 60 + s_ + 0.5
+        for r in json.loads((wd / "tts_fit.json").read_text(encoding="utf-8")):
+            if float(r["start"]) - 0.5 <= t <= float(r["end"]) + 0.5:
+                return f"câu {r.get('i')}: {str(r.get('vi') or '')[:60]}"
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return ""
 
 
 def main(argv=None) -> int:
@@ -151,13 +247,19 @@ def main(argv=None) -> int:
     ap.add_argument("job_dir")
     ap.add_argument("--top", type=int, default=8, help="số mốc giây tệ nhất mỗi file")
     ap.add_argument("--json", action="store_true", help="in JSON (cho máy đọc)")
+    ap.add_argument("--no-clips", action="store_true", help="không soi từng câu TTS")
+    ap.add_argument("--no-rough", action="store_true", help="soi câu nhưng bỏ đo độ nhám (nhanh hơn)")
     a = ap.parse_args(argv)
     wd = Path(a.job_dir)
     files = [wd / n for n in ("dub_fit.wav", "dub_tts.wav", "mixed_audio.wav")]
     files += sorted(wd.glob("output*.mp4"))
     files = [f for f in files if f.is_file()]
-    if not files:
-        print(f"Không thấy dub_fit.wav / mixed_audio.wav / output*.mp4 trong {wd}", file=sys.stderr)
+    clips = {"n": 0, "bad": []}
+    if not a.no_clips and (wd / "tts.json").is_file():
+        print("… soi từng câu TTS", file=sys.stderr, flush=True)
+        clips = scan_clips(wd, rough=not a.no_rough)
+    if not files and not clips["n"]:
+        print(f"Không thấy dub_fit.wav / mixed_audio.wav / output*.mp4 / tts.json trong {wd}", file=sys.stderr)
         return 2
     results = []
     for f in files:
@@ -170,7 +272,8 @@ def main(argv=None) -> int:
         r["ket_luan"] = verdict(r)
         results.append(r)
     if a.json:
-        print(json.dumps({"files": results, "summary": stage_summary(results)}, ensure_ascii=False, indent=1))
+        print(json.dumps({"files": results, "clips": clips, "summary": stage_summary(results, clips)},
+                         ensure_ascii=False, indent=1))
         return 0
     for r in results:
         print(f"\n== {r['file']}  ({r['dur_s']} s)")
@@ -179,9 +282,19 @@ def main(argv=None) -> int:
         for line in r["ket_luan"]:
             print(f"   → {line}")
         if r["moc_te_nhat"]:
-            print("   mốc nên nghe: " + ", ".join(f"{w['t']} (chạm trần {w['khoi_cham_tran']}, cắt {w['mau_cat']})"
-                                            for w in r["moc_te_nhat"]))
-    print(f"\n>>> {stage_summary(results)}")
+            print("   mốc nên nghe:")
+            for w in r["moc_te_nhat"]:
+                where = sentence_at(wd, w["t"])
+                print(f"     {w['t']} (chạm trần {w['khoi_cham_tran']}, cắt {w['mau_cat']}){'  ← ' + where if where else ''}")
+    if clips["n"]:
+        bad = clips["bad"]
+        print(f"\n== Từng câu TTS: {clips['n']} câu, {len(bad)} câu nghi lỗi"
+              + (f" (trung vị nhám {clips['median_rough']})" if clips.get("median_rough") is not None else ""))
+        for b in bad[: a.top * 5]:
+            print(f"   {b['t']}  câu {b['i']}: {', '.join(b['ly_do'])}  — {b['vi']}")
+        if len(bad) > a.top * 5:
+            print(f"   … còn {len(bad) - a.top * 5} câu (xem --json)")
+    print(f"\n>>> {stage_summary(results, clips)}")
     return 0
 
 
