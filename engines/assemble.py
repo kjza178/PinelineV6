@@ -33,6 +33,20 @@ import soundfile as sf
 NAIVE_MAX_SEC = 1800
 
 
+_SOXR_WARNED = False
+
+
+def _warn_no_soxr(e: BaseException, sr: int, target_sr: int) -> None:
+    """Báo MỘT lần / tiến trình: thiếu soxr → đổi tần số mẫu bằng nội suy tuyến tính (không lọc chống
+    răng cưa) — giọng nghe rè ở s/x/ch. Cài: pip install soxr (có trong requirements-main.txt)."""
+    global _SOXR_WARNED
+    if not _SOXR_WARNED:
+        _SOXR_WARNED = True
+        print(f"[assemble] CẢNH BÁO: không resample được bằng soxr ({type(e).__name__}: {e}) — "
+              f"{sr}→{target_sr} Hz dùng nội suy tuyến tính, giọng có thể rè. Cài: pip install soxr",
+              flush=True)
+
+
 def _read_mono(path: str, target_sr: int) -> np.ndarray:
     """Đọc 1 clip về mono float32 @ target_sr (bounded — chỉ 1 clip trong RAM)."""
     wav, sr = sf.read(path, dtype="float32", always_2d=False)
@@ -43,7 +57,8 @@ def _read_mono(path: str, target_sr: int) -> np.ndarray:
         try:
             import soxr                                   # resample chất lượng cao (chống rè/vỡ)
             wav = soxr.resample(wav, sr, target_sr, quality="VHQ").astype(np.float32)
-        except Exception:  # noqa: BLE001  (không có soxr -> nội suy tuyến tính tạm)
+        except Exception as e:  # noqa: BLE001  (không có soxr -> nội suy tuyến tính: RĂNG CƯA → rè âm xuýt)
+            _warn_no_soxr(e, sr, target_sr)
             n = int(round(len(wav) * target_sr / sr))
             wav = np.interp(np.linspace(0, len(wav) - 1, n, dtype=np.float64),
                             np.arange(len(wav)), wav).astype(np.float32)

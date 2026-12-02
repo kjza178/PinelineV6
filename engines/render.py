@@ -2414,6 +2414,14 @@ def _write_mix_signature(path: Path, sig: dict) -> None:
         print(f"[render] không ghi được {path.name}: {e}", flush=True)
 
 
+# Duck tiếng nền khi có giọng Việt (2026-12-02, điều tra «render xong âm thanh rè»): trước attack=5 ms
+# + ratio 12–14 → nền bị giật xuống ~20 dB trong 5 ms ở mỗi âm tiết và gain bám theo CAO ĐỘ giọng
+# → méo/«lụp bụp» trên nhạc nền suốt lúc thoại (đo: méo −14 dB, điều biến theo cao độ −41 dB).
+# attack 25 / release 350 / knee 6 / ratio 8: độ sâu duck gần như cũ (~21 dB thay vì ~22) nhưng méo
+# còn −20 dB và −50 dB. Chi tiết + số đo: docs/fixes/2026-12-02-render-audio-re.md
+DUCK_SC = "sidechaincompress=threshold=0.02:ratio=8:attack=25:release=350:knee=6"
+
+
 def _build_audio_filter(cmd: list, work_dir: Path, dub: Path | None, no_vocals: Path,
                         vocals: Path, audio_mode: str, voice_vol: float,
                         orig_vol: float) -> tuple[str | None, str]:
@@ -2500,7 +2508,7 @@ def _build_audio_filter(cmd: list, work_dir: Path, dub: Path | None, no_vocals: 
             af = (
                 f"[2:a]{vo_eq},volume={dv},asplit=2[sc0][vo];[sc0]apad[sc];"
                 f"{og_chain};"
-                "[og][sc]sidechaincompress=threshold=0.02:ratio=14:attack=5:release=220[dk];"
+                f"[og][sc]{DUCK_SC}[dk];"
                 f"[1:a]volume={vol},{st}[bg];"
                 f"[vo]{st}[vx];"
                 f"[dk][bg][vx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,{lim}[aout]"
@@ -2520,7 +2528,7 @@ def _build_audio_filter(cmd: list, work_dir: Path, dub: Path | None, no_vocals: 
         cmd += ["-i", _ai(fx), "-i", _ai(bg), "-i", _ai(dub)]   # 1,2,3
         af = (
             f"[3:a]{vo_eq},volume={sv},{st},apad=whole_dur={whole},asplit=3[scA][scB][vo];"
-            f"[1:a]volume={fv},{st}[fx];[fx][scA]sidechaincompress=threshold=0.03:ratio=4:attack=5:release=280[fxd];"
+            f"[1:a]volume={fv},{st}[fx];[fx][scA]sidechaincompress=threshold=0.03:ratio=4:attack=20:release=300:knee=4[fxd];"
             f"[2:a]volume={mv},{st}[bg];[bg][scB]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[bgd];"
             "[fxd][bgd][vo]amix=inputs=3:duration=longest:dropout_transition=2:normalize=0,"
             "alimiter=limit=0.89:attack=5:release=80:level=0[aout]"
@@ -2551,7 +2559,7 @@ def _build_audio_filter(cmd: list, work_dir: Path, dub: Path | None, no_vocals: 
         duck_tag = "sidechain"
     # sidechaincompress dừng ở input ngắn hơn -> đệm sidechain để tiếng gốc chạy hết video
     af = (f"[1:a]{vo_eq},volume={dv},{st},asplit=2[sc0][vo];[sc0]apad[sc];{og_chain};"
-          "[og][sc]sidechaincompress=threshold=0.02:ratio=12:attack=5:release=280[dk];"
+          f"[og][sc]{DUCK_SC}[dk];"
           f"[dk][vo]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0,{lim}[aout]")
     return af, f"duck({duck_tag}/dub{dv})"
 

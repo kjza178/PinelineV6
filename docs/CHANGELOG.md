@@ -1,6 +1,12 @@
 # CHANGELOG — V6
 
 ## 2026-12-02
+- **Âm thanh rè sau render — điều tra + sửa duck** (docs/fixes/2026-12-02-render-audio-re.md): đo lại chuỗi trộn. Ở V2
+  rè chủ yếu do loudnorm tăng +5–8 dB rồi alimiter chặn 6–8 dB (đè ~20 % thời gian; «−1.5 dBTP» thực ra −0.5 vì alimiter
+  chặn đỉnh mẫu). Phát hiện thêm: duck nền attack 5 ms làm nhạc nền méo/lụp bụp theo từng âm tiết (cả V2 + V6) → `DUCK_SC`
+  attack 25 / release 350 / knee 6 / ratio 8 (độ sâu gần như cũ, méo −14 → −20 dB). Thiếu soxr giờ có cảnh báo.
+  Công cụ mới `scripts/audio_diag.py <job>` chỉ ra bước đầu tiên sinh rè + mốc giây nên nghe. **Restart server** (job
+  render sau sẽ trộn lại audio).
 - **«Mở thư mục» job mở nhầm thư mục gốc thư viện**: nút chọn sẵn video NGUỒN — phim từ thư viện Hongguo có nguồn nằm
   ngoài work/<job> → Explorer mở thư mục thư viện. Nay: job đã render → chọn `output.mp4` trong thư mục job; chưa render
   → chọn nguồn chỉ khi nó nằm trong thư mục job, không thì mở thư mục job (`server.reveal_job`; tests/test_reveal_job.py).
