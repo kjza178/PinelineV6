@@ -1,5 +1,11 @@
 # CHANGELOG — V6
 
+## 2026-12-02
+- **Phim đã làm → Đăng YouTube: chọn NHIỀU kênh một lượt** (trước: ô «Kênh» chỉ chọn 1). Ô «Kênh» thành danh sách tick
+  (Chọn hết / Chỉ kênh ★, nhớ lựa chọn trên máy); «Đăng phim đã chọn» và nút «Đăng YouTube» từng dòng xếp đăng mỗi phim
+  lên MỖI kênh đã tick (backend sẵn có: `yt_uploads[kênh]`, kênh đã có phim thì bỏ qua). Chỉ sửa desktop/ui
+  (app.js, index.html, app.css). **Ctrl+F5** (không cần restart).
+
 ## 2026-12-01
 - **Test bản quyền: kênh test hết lượt đăng (uploadLimitExceeded) → tự chuyển kênh khác**: trước, chọn «Kênh dùng để
   test» = đăng ĐỘC QUYỀN vào kênh đó (1 lần thử) và mỗi lần còn xoá cờ hết lượt → log lặp «proj_1 … uploadLimitExceeded»,

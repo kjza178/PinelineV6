@@ -406,3 +406,12 @@ input.secret { -webkit-text-security: disc; text-security: disc; font-family: ui
 input.secret:placeholder-shown { -webkit-text-security: none; text-security: none; font-family: inherit; letter-spacing: normal; }
 /* 2026-12-01: danh sách model của nhà cung cấp tùy chỉnh (thay datalist chỉ gợi ý model khớp chữ đang gõ) */
 .field .ctl select.model-pick{display:block;width:100%;margin-bottom:6px}
+/* 2026-12-02: chọn NHIỀU kênh đăng (Phim đã làm → Đăng YouTube) */
+.ms{position:relative;display:inline-block}
+.ms>summary{list-style:none;cursor:pointer;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-sm);padding:6px 28px 6px 10px;min-height:32px;max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);position:relative}
+.ms>summary::-webkit-details-marker{display:none}
+.ms>summary::after{content:"▾";position:absolute;right:10px;top:50%;transform:translateY(-50%);color:var(--muted)}
+.ms-list{position:absolute;z-index:30;top:calc(100% + 4px);left:0;min-width:220px;max-height:320px;overflow:auto;background:var(--panel-2);border:1px solid var(--line-2);border-radius:var(--r-sm);box-shadow:var(--shadow);padding:6px;display:flex;flex-direction:column;gap:2px}
+.ms-list label{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;color:var(--text);white-space:nowrap}
+.ms-list label:hover{background:var(--hover)}
+.ms-list .ms-act{display:flex;gap:6px;padding:4px 4px 2px;border-top:1px solid var(--line);margin-top:4px}

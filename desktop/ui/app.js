@@ -1881,11 +1881,7 @@ function paintYtAcc() {
     jp.innerHTML = '<option value="">Đăng lên kênh…</option>' + accs.map((a) => `<option value="${esc(a.id)}"${a.id === cv ? " selected" : ""}>▶ ${esc(a.title)}</option>`).join("")
       + (accs.length ? `<option value="__none"${cv === "__none" ? " selected" : ""}>— Bỏ tự đăng —</option>` : '<option value="" disabled>(chưa có kênh — thêm ở Phim đã làm)</option>');
   }
-  if (sel) {
-    const cur = sel.value || ytAcc.default || "";
-    sel.innerHTML = accs.length ? accs.map((a) => `<option value="${esc(a.id)}"${a.id === cur ? " selected" : ""}>${esc(a.title)}${a.default ? " ★" : ""}</option>`).join("")
-      : '<option value="">(chưa có kênh)</option>';
-  }
+  if (sel) paintPubAccs(accs);
   paintYtFinish();
   paintPubSel();
   newPubPaint();
@@ -1903,10 +1899,34 @@ function ytClientForm() {
     <textarea id="yt-client-json" rows="3" placeholder='…hoặc dán nội dung file: {"web": {"client_id": "…", "client_secret": "…"}}'></textarea>
     <div class="actions"><span class="grow"></span><button type="button" class="btn sm primary" data-yt="client">Lưu OAuth client</button></div></div>`;
 }
+// 2026-12-02: đăng lên NHIỀU kênh một lượt (trước: ô chọn 1 kênh). Kênh đã tick nhớ ở localStorage pub_accs.
+function pubAccsSaved() { try { return JSON.parse(localStorage.getItem("pub_accs") || "null"); } catch (_) { return null; } }
+function pubAccs() { return [...document.querySelectorAll("#pub-acc-list input[data-acc]:checked")].map((c) => c.dataset.acc); }
+function paintPubAccs(accs) {
+  const list = $("#pub-acc-list"); if (!list) return;
+  const ids = accs.map((a) => a.id);
+  let cur = list.children.length ? pubAccs() : pubAccsSaved();
+  if (!Array.isArray(cur)) cur = [];
+  cur = cur.filter((id) => ids.includes(id));
+  if (!cur.length && accs.length) cur = [ytAcc.default && ids.includes(ytAcc.default) ? ytAcc.default : ids[0]];
+  list.innerHTML = accs.length ? accs.map((a) => `<label><input type="checkbox" data-acc="${esc(a.id)}"${cur.includes(a.id) ? " checked" : ""}>${esc(a.title)}${a.default ? " ★" : ""}</label>`).join("")
+      + (accs.length > 1 ? '<div class="ms-act"><button type="button" class="btn sm ghost" data-ms="all">Chọn hết</button><button type="button" class="btn sm ghost" data-ms="def">Chỉ kênh ★</button></div>' : "")
+    : '<p class="mut small" style="padding:6px">Chưa có kênh — bấm «+ Thêm kênh» ở trên</p>';
+  pubAccsSum();
+}
+function pubAccsSum() {
+  const sum = $("#pub-acc-sum"); if (!sum) return;
+  const accs = ytAcc?.accounts || [], on = pubAccs();
+  const names = accs.filter((a) => on.includes(a.id)).map((a) => a.title);
+  sum.textContent = !accs.length ? "(chưa có kênh)" : !names.length ? "(chưa chọn kênh)"
+    : names.length === accs.length && accs.length > 1 ? `Tất cả ${accs.length} kênh` : names.length > 2 ? `${names.length} kênh` : names.join(" + ");
+  sum.title = names.join("\n");
+  try { localStorage.setItem("pub_accs", JSON.stringify(on)); } catch (_) { /* không có storage */ }
+}
 function paintPubSel() {
   const b = $("#pub-sel"); if (!b) return;
   const n = filmPicked.size, has = (ytAcc?.accounts || []).length > 0;
-  b.disabled = !n || !has;
+  b.disabled = !n || !has || !pubAccs().length;
   b.textContent = n ? `Đăng ${n} phim đã chọn` : "Đăng phim đã chọn";
   const all = $("#films-all");
   if (all) { all.checked = n > 0 && n === filmUploadable.length; all.indeterminate = n > 0 && n < filmUploadable.length; }
@@ -1964,22 +1984,35 @@ async function onYtAccClick(e) {
   }
 }
 async function publishFilms(ids, btn) {
-  const acc = $("#pub-acc").value, accT = $("#pub-acc").selectedOptions[0]?.text || acc;
-  if (!acc) { say("Chưa có kênh YouTube — bấm «+ Thêm kênh» trước", "err"); return; }
+  const accs = (ytAcc?.accounts || []).filter((a) => pubAccs().includes(a.id));
+  if (!accs.length) { say((ytAcc?.accounts || []).length ? "Tick ít nhất 1 kênh ở ô «Kênh»" : "Chưa có kênh YouTube — bấm «+ Thêm kênh» trước", "err"); return; }
+  const chT = accs.map((a) => `«${a.title}»`).join(", ");
   const priv = $("#films-privacy"), label = priv.options[priv.selectedIndex].text;
+  const sched = Number($("#pub-sched").value) || 0;
   const names = ids.map((id) => $(`#films-rows tr[data-id="${CSS.escape(id)}"]`)?.cells[1]?.textContent || id);
-  if (!confirm(`Đăng ${ids.length} phim lên kênh «${accT}» ở chế độ «${label}»?\n\n${names.slice(0, 8).join("\n")}${names.length > 8 ? "\n…" : ""}\n\nVideo được gửi lên YouTube, không tự rút lại được. Đăng lần lượt từng video.`)) return;
+  if (!confirm(`Đăng ${ids.length} phim lên ${accs.length > 1 ? `${accs.length} kênh ${chT} (mỗi kênh 1 bản = ${ids.length * accs.length} video)` : `kênh ${chT}`} ở chế độ «${label}»?\n\n${names.slice(0, 8).join("\n")}${names.length > 8 ? "\n…" : ""}\n\nVideo được gửi lên YouTube, không tự rút lại được. Kênh đã có phim đó sẽ được bỏ qua.`)) return;
   return act(btn, "", async () => {
-    let r = await api("POST", "/api/v6/yt/publish", { job_ids: ids, account_id: acc, privacy: priv.value, schedule_hours: Number($("#pub-sched").value) || 0 });
-    const big = (r.refused || []).filter((x) => x.warnings);
-    if (big.length && confirm(`${big.length} phim quá dài / nặng cho YouTube:\n${big.map((x) => x.job_id + ": " + (x.warnings || []).join("; ")).join("\n")}\n\nVẫn đăng?`)) {
-      const r2 = await api("POST", "/api/v6/yt/publish", { job_ids: big.map((x) => x.job_id), account_id: acc, privacy: priv.value,
-        schedule_hours: Number($("#pub-sched").value) || 0, allow_oversized: true });
-      r = { ...r, queued: [...(r.queued || []), ...(r2.queued || [])] };
+    const parts = [], errs = [];
+    let bigAsked = null;
+    for (const a of accs) {
+      let r;
+      try { r = await api("POST", "/api/v6/yt/publish", { job_ids: ids, account_id: a.id, privacy: priv.value, schedule_hours: sched }); }
+      catch (e) { errs.push(`${a.title}: ${e.message}`); continue; }
+      const big = (r.refused || []).filter((x) => x.warnings);
+      if (big.length) {
+        if (bigAsked === null) bigAsked = confirm(`${big.length} phim quá dài / nặng cho YouTube:\n${big.map((x) => x.job_id + ": " + (x.warnings || []).join("; ")).join("\n")}\n\nVẫn đăng?`);
+        if (bigAsked) {
+          const r2 = await api("POST", "/api/v6/yt/publish", { job_ids: big.map((x) => x.job_id), account_id: a.id, privacy: priv.value,
+            schedule_hours: sched, allow_oversized: true });
+          r = { ...r, queued: [...(r.queued || []), ...(r2.queued || [])] };
+        }
+      }
+      const other = (r.refused || []).filter((x) => !x.warnings);
+      parts.push(`«${r.channel || a.title}»: ${(r.queued || []).length} phim` + (other.length ? ` (bỏ qua ${other.length})` : ""));
+      other.forEach((x) => errs.push(`${a.title}: ${x.error}`));
     }
-    const other = (r.refused || []).filter((x) => !x.warnings);
-    say(`Đã xếp ${(r.queued || []).length} phim vào hàng đăng lên «${r.channel || accT}» (đăng lần lượt)`
-      + (other.length ? ` · bỏ qua ${other.length}: ${other.map((x) => x.error).join("; ")}` : ""), other.length ? "err" : "");
+    say(`Đã xếp hàng đăng — ${parts.join(" · ") || "không kênh nào"}` + (errs.length ? ` · ${errs.slice(0, 4).join("; ")}${errs.length > 4 ? "…" : ""}` : ""),
+      errs.length && !parts.length ? "err" : "");
     ids.forEach((id) => filmPicked.delete(id));
     loadFilms();
   });
@@ -2686,7 +2719,14 @@ $("#btn-pub-sel").addEventListener("click", (e) => {
       + (r.errors?.length ? ` · lỗi: ${r.errors.join("; ")}` : ""), r.errors?.length ? "err" : "");
   });
 });
-$("#pub-acc").addEventListener("change", paintPubSel);
+$("#pub-acc-list").addEventListener("change", () => { pubAccsSum(); paintPubSel(); });
+$("#pub-acc-list").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-ms]"); if (!b) return;
+  const def = ytAcc?.default || "";
+  document.querySelectorAll("#pub-acc-list input[data-acc]").forEach((c) => { c.checked = b.dataset.ms === "all" || c.dataset.acc === def; });
+  pubAccsSum(); paintPubSel();
+});
+document.addEventListener("click", (e) => { const d = $("#pub-acc"); if (d?.open && !d.contains(e.target)) d.open = false; });
 $("#pub-sel").addEventListener("click", (e) => publishFilms([...filmPicked], e.currentTarget));
 $("#films-rows").addEventListener("change", (e) => {
   if (!e.target.classList.contains("fpick")) return;
