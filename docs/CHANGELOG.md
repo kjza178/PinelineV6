@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-12-02
+- **«Mở thư mục» job mở nhầm thư mục gốc thư viện**: nút chọn sẵn video NGUỒN — phim từ thư viện Hongguo có nguồn nằm
+  ngoài work/<job> → Explorer mở thư mục thư viện. Nay: job đã render → chọn `output.mp4` trong thư mục job; chưa render
+  → chọn nguồn chỉ khi nó nằm trong thư mục job, không thì mở thư mục job (`server.reveal_job`; tests/test_reveal_job.py).
+  **Restart server.**
 - **Tách Kênh test khỏi kênh đăng phim**: khung «Kênh YouTube» (Phim đã làm) trước gộp luôn mọi tài khoản «Kênh test»
   (dòng «Kênh test · …») vào danh sách OAuth client và có thể tự chọn chúng cho kênh mới → lẫn lộn. Nay chỉ hiện client
   của kênh đăng phim; client kênh test chỉ còn hiện nếu một kênh chính cũ đang dùng (giữ đăng nhập). Client trùng tài khoản

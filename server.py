@@ -7131,7 +7131,16 @@ def reveal_job(job_id: str, file: str | None = None):
         if work_dir not in target.parents or not target.is_file():
             return JSONResponse({"error": "file not found"}, status_code=404)
     else:
-        target = _find_video(work_dir) or work_dir
+        # 2026-12-02: ưu tiên video KẾT QUẢ (output.mp4). Trước: chọn video NGUỒN — phim từ thư viện Hongguo có nguồn
+        # nằm ở thư mục thư viện (download.video_path ngoài work/<job>) → Explorer mở thư mục gốc thư viện, không phải job.
+        out = work_dir / "output.mp4"
+        src = _find_video(work_dir)
+        if out.is_file():
+            target = out
+        elif src and work_dir in src.resolve().parents:
+            target = src.resolve()
+        else:
+            target = work_dir
 
     try:
         _reveal_path(target)
