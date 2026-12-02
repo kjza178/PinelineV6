@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-12-02
+- **Demucs chọn model / số lượt**: khoá `DEMUCS_MODEL` (htdemucs | htdemucs_ft | mdx_extra | mdx_extra_q | hdemucs_mmi) và
+  `DEMUCS_SHIFTS` (1–5). htdemucs 1 lượt (mặc định, như cũ) hay sót giọng gốc «lạo xạo» trong no_vocals.wav → nghe rè dưới
+  giọng Việt ở chế độ duck; htdemucs_ft (~4× chậm, tải model lần đầu) + shifts 2 sạch hơn. Phải xoá no_vocals.wav / chạy lại
+  «Tách giọng» mới có hiệu lực. `audio_ab_test` thêm bản `6_giong_ro` (giọng nguyên + DUB_VOL 1.6 + nền ×0.7).
 - `scripts/audio_diag.py` đo thêm **tiếng gốc của video nguồn** (và no_vocals.wav nếu có): rè có sẵn trong phim gốc → kết luận
   «Rè CÓ SẴN trong tiếng gốc» (chế độ duck chưa tách giọng trộn nguyên tiếng gốc — gồm cả giọng Trung — vào nền).
 - **Rè/vỡ ở MỘT SỐ ĐOẠN**: `scripts/audio_diag.py <job>` giờ soi từng câu TTS (cắt đỉnh / nhám / đầu-đuôi cụt) và in mốc giờ

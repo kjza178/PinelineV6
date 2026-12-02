@@ -15,6 +15,8 @@ Các bản xuất (cùng 1 đoạn, cùng chế độ âm nền của job):
   3_moi_to_hon.wav       như 2 nhưng cho limiter chặn ≤ 2 dB (RENDER_LOUDNORM_MAX_GR=2) — to hơn chút
   4_moi_giong_nhanh.wav  như 2 + nén giọng bắt nhanh (attack 3 ms) → đỉnh giọng thấp hơn, còn chỗ tăng độ to
   5_giong_nguyen.wav     như 2 nhưng KHÔNG xử lý giọng (RENDER_VOICE_FX=off) — giọng TTS giữ nguyên chất
+  6_giong_ro.wav         như 5 + giọng to hơn (RENDER_DUB_VOL 1.6) + nền nhỏ hơn (orig_vol ×0.7): nền hết rè → rè do
+                         nền (no_vocals Demucs sót giọng / tiếng gốc hỏng); giọng vừa tai → đặt 2 khoá đó
 Mỗi bản kèm .m4a (AAC 192k như video thật). Cuối cùng in bảng: LUFS, đỉnh thật, «đỉnh sát trần» (rè ≥ 10 %),
 mẫu cắt cứng; ghi report.txt + report.json. Nghe bằng tai nghe ở các mốc trong report → chọn bản ưng.
 """
@@ -84,15 +86,18 @@ def job_audio_opts(wd: Path) -> tuple[str, float, float]:
 
 def build_mix_cmd(wd: Path, video: Path, dub: Path, mode: str, voice_vol: float, orig_vol: float,
                   start: float, dur: float, out: Path, *, old_duck: bool = False, fast_voice: bool = False,
-                  voice_fx: str = "full") -> tuple[list[str], str]:
+                  voice_fx: str = "full", dub_vol: float | None = None, orig_scale: float = 1.0) -> tuple[list[str], str]:
     from engines import render as R
     cmd: list[str] = ["-i", str(video)]
-    orig_chain = R.voice_fx_chain
+    orig_chain, orig_dv = R.voice_fx_chain, R.dub_volume
     R.voice_fx_chain = lambda: R.VOICE_FX[voice_fx]          # so sánh cố định, không theo config máy
+    if dub_vol is not None:
+        R.dub_volume = lambda: dub_vol
     try:
-        af, used = R._build_audio_filter(cmd, wd, dub, wd / "no_vocals.wav", wd / "vocals.wav", mode, voice_vol, orig_vol)
+        af, used = R._build_audio_filter(cmd, wd, dub, wd / "no_vocals.wav", wd / "vocals.wav", mode, voice_vol,
+                                         round(orig_vol * orig_scale, 3))
     finally:
-        R.voice_fx_chain = orig_chain
+        R.voice_fx_chain, R.dub_volume = orig_chain, orig_dv
     if not af:
         raise RuntimeError("job không có giọng Việt (dub) → không có gì để thử")
     if old_duck:
@@ -155,6 +160,7 @@ def run(wd: Path, out_dir: Path, start: float | None = None, dur: float = 120.0,
         ("3_moi_to_hon", dict(), {**base, "on": True, "max_gr": 2.0}),
         ("4_moi_giong_nhanh", dict(fast_voice=True), {**base, "on": True, "max_gr": 1.0}),
         ("5_giong_nguyen", dict(voice_fx="off"), {**base, "on": True, "max_gr": 1.0}),
+        ("6_giong_ro", dict(voice_fx="off", dub_vol=1.6, orig_scale=0.7), {**base, "on": True, "max_gr": 1.0}),
     ]
     results = []
     for name, mix_kw, norm in variants:
@@ -203,7 +209,7 @@ def _report(out_dir: Path, wd: Path, start: float, dur: float, mode: str, result
         lines.append(f"[{r['ban']}] " + " · ".join(r["ket_luan"]))
         if r["moc_te_nhat"]:
             lines.append("    nghe ở: " + ", ".join(w["t"] for w in r["moc_te_nhat"]))
-    lines += ["", "Nghe bằng tai nghe, so 1 ↔ 2 (rè), rồi 2 ↔ 3 ↔ 4 (độ to), 2 ↔ 5 (giọng giữ nguyên). Ưng bản nào báo lại để đặt làm mặc định."]
+    lines += ["", "Nghe bằng tai nghe, so 1 ↔ 2 (rè), rồi 2 ↔ 3 ↔ 4 (độ to), 2 ↔ 5 (giọng giữ nguyên), 5 ↔ 6 (nền nhỏ hơn có hết rè không, giọng đủ to chưa). Ưng bản nào báo lại để đặt làm mặc định."]
     text = "\n".join(lines)
     (out_dir / "report.txt").write_text(text, encoding="utf-8")
     (out_dir / "report.json").write_text(json.dumps({"job": wd.name, "start": start, "dur": dur, "mode": mode,
