@@ -90,6 +90,42 @@ def trim_lead(text: str, k: int) -> str:
     return s[pos:].strip()
 
 
+LOOP_MIN_REPEAT = 4       # cụm ≥ 2 chữ lặp liền ≥ 4 lần trong 1 câu = ASR lặp vòng (2–3 lần thường là thoại thật)
+_CLAUSE_PUNCT = "，,。.！!？?、；;：: …"
+
+
+def collapse_loops(text: str) -> str:
+    """Gộp ASR LẶP VÒNG trong một câu: cùng một vế (tách bởi dấu câu) hoặc một cụm ≥ 2 chữ lặp liền ≥ LOOP_MIN_REPEAT
+    lần → giữ 1 lần. Đo job thật (82ee…, 60 câu có lặp trong câu): 2 lần gần như luôn là thoại thật («全是鬼印，全是鬼印»
+    ~2–2.9 s = tốc độ nói thường, «警告警告», «行了行了», «一根一根») → KHÔNG đụng; láy 1 chữ («哈哈哈哈», «你你你你你») →
+    không đụng (asr_spam lo tiếng cười nền)."""
+    s = str(text or "")
+    if not s:
+        return s
+    import re
+    # vế: «A，A，A。» → «A。»
+    parts = re.split(r"([" + re.escape(_CLAUSE_PUNCT) + r"]+)", s)
+    vs = [(parts[k], parts[k + 1] if k + 1 < len(parts) else "") for k in range(0, len(parts), 2)]
+    out_v: list[tuple[str, str]] = []
+    k = 0
+    while k < len(vs):
+        body = chars(vs[k][0])
+        j = k
+        while j + 1 < len(vs) and body and len(body) >= 2 and chars(vs[j + 1][0]) == body:
+            j += 1
+        if j - k + 1 >= LOOP_MIN_REPEAT:
+            out_v.append((vs[k][0], vs[j][1]))
+        else:
+            out_v.extend(vs[k:j + 1])
+        k = j + 1
+    s = "".join(a + b for a, b in out_v)
+    # cụm liền không dấu: «好的好的好的» → «好的» (cụm ≥ 2 chữ, không phải 1 chữ láy)
+    def _one(m):
+        unit = m.group(1)
+        return unit if len(set(unit)) > 1 else m.group(0)
+    return re.sub(r"(\w{2,8}?)\1{%d,}" % (LOOP_MIN_REPEAT - 1), _one, s)
+
+
 def find_repeats(rows: list[dict], key: str = "text", *, max_gap: float = MAX_GAP_S) -> dict:
     """Không sửa rows. Trả {"drop": {vị trí}, "trim": {vị trí: text mới}, "why": {vị trí: lý do}}.
     rows theo thứ tự thời gian (như ASR / script)."""
@@ -142,7 +178,19 @@ def dedupe_rows(rows: list[dict], key: str = "text", *, label: str = "[asr-dedup
                 max_pass: int = 3) -> tuple[list[dict], dict]:
     """Chạy _dedupe_once tới khi không còn gì đổi (tối đa max_pass lượt) — gộp xong có thể lộ cặp lặp mới
     (đo job thật: lượt 2 còn bắt thêm ~20 cặp)."""
-    total = {"n_drop": 0, "n_trim": 0, "examples": []}
+    total = {"n_drop": 0, "n_trim": 0, "n_loop": 0, "examples": []}
+    fixed = []
+    for r in rows:
+        t = r.get(key)
+        c = collapse_loops(t) if isinstance(t, str) else t
+        if c != t:
+            total["n_loop"] += 1
+            total["examples"].append(f"{t!r}: lặp vòng trong câu → {c!r}")
+            r = {**r, key: c}
+        fixed.append(r)
+    rows = fixed
+    if total["n_loop"]:
+        print(f"{label} gộp {total['n_loop']} câu ASR lặp vòng trong câu", flush=True)
     for _ in range(max(1, max_pass)):
         rows, info = _dedupe_once(rows, key, label=label)
         total["n_drop"] += info["n_drop"]

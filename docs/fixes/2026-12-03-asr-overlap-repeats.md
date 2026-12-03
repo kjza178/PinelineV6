@@ -38,3 +38,13 @@ câu còn ~0.07 s và làm trôi mốc câu bên cạnh (_assign_times chia ch�
 - Còn sót (cố ý): câu kề diễn đạt lại («初步推断鬼种已经达到。» / «初步推断鬼众已经达到了A级。»), lặp nguyên văn cách
   > 1 s — có thể là thoại thật (nhân vật nhắc lại).
 - Recheck: Pass ở cloud (tests/test_asr_overlap_dedupe.py 7 test + suite đầy đủ). Chờ chạy lại ASR job thật trên V6.
+
+## Bổ sung 2 — lặp TRONG câu + cờ «từ lặp» bản dịch (2026-12-03, sau đánh giá của user)
+- `collapse_loops`: một vế / cụm ≥ 2 chữ lặp liền **≥ 4 lần** trong 1 câu = ASR lặp vòng → giữ 1 lần. Đo job 82ee…:
+  60 câu có lặp trong câu, gần hết là thoại thật («全是鬼印，全是鬼印» 2–2.9 s, «警告警告», «一根一根», «哈哈哈哈») →
+  KHÔNG đụng; chỉ 1 câu bị gộp: «我给你带了，带了，带了，带了，带了，带了。» → «我给你带了，带了。».
+- Cờ mới `dupword` ở bước kiểm (validate): bản dịch có từ lặp liền («Cục Quỷ Quỷ» cho 镇鬼局) mà câu gốc không lặp
+  chữ nào → bước sửa dịch lại câu đó (lý do kèm gợi ý thuật ngữ). Bỏ qua láy tự nhiên («từ từ», «dần dần», «đi đi»…).
+- Không làm: tự gộp chặt hơn theo dấu hiệu «câu trước bị cụt» (đổi lại sót nhiều hơn — theo dõi job thật trước);
+  dời mốc ở bước dịch cho job cũ (sửa mốc an toàn là chạy lại ASR — chỉ tốn bước căn mốc).
+- Test: tests/test_asr_overlap_dedupe.py 9.

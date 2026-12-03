@@ -1,6 +1,9 @@
 # CHANGELOG — V6
 
 ## 2026-12-03
+- **Lặp trong câu + «từ lặp» bản dịch** (docs/fixes/2026-12-03-asr-overlap-repeats.md, Bổ sung 2): ASR lặp vòng ≥ 4 lần
+  trong 1 câu → 1 lần (2–3 lần = thoại thật, giữ); cờ `dupword` khi bản dịch lặp từ («Cục Quỷ Quỷ») mà zh không lặp →
+  bước sửa dịch lại. **Restart :8806**.
 - **Port V2 (YouTube / Hongguo / too long)** (docs/fixes/2026-12-03-port-v2-yt-hg-llm.md): tiêu đề/mô tả YouTube bỏ «<>»
   (400 invalidDescription); `is_pid_alive` hỏi mã thoát (khoá mồ côi «đang đăng 51 %»); đăng xong mà chết trước khi ghi link
   → lần sau dùng lại video, không đăng trùng; Hongguo Engine 3.0.21: `--data` riêng Pineline (hết «helper thoát ngay»

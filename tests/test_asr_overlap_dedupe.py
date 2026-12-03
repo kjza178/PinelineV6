@@ -75,3 +75,23 @@ def test_translate_marks_dup_rows_silent_and_hides_subs(tmp_path):
     P._write_outputs(wd, st.rows)
     srt = (wd / "sub.vi.srt").read_text(encoding="utf-8")
     assert P.JUNK_VI not in srt and srt.count("-->") == 2
+
+
+def test_collapse_loops_only_real_loops():
+    from engines.asr.overlap_dedupe import collapse_loops
+    # thoại thật (đo job 82ee…: 2 lần, láy 1 chữ) → giữ nguyên
+    for t in ("全是鬼印，全是鬼印。", "警告警告，", "哈哈哈哈。", "一根一根拆下来", "你你你你你。", "去吧，去吧，去吧。"):
+        assert collapse_loops(t) == t
+    # ASR lặp vòng ≥ 4 lần → 1 lần
+    assert collapse_loops("全是鬼印，全是鬼印，全是鬼印，全是鬼印。") == "全是鬼印。"
+    assert collapse_loops("好的好的好的好的") == "好的"
+    out, info = dedupe_rows([_r(0, 3, "快走快走快走快走快走")])
+    assert out[0]["text"] == "快走" and info["n_loop"] == 1
+
+
+def test_dupword_flag_for_mistranslated_term():
+    from engines.translate_simple.validate import dup_word
+    assert dup_word("Người của Cục Quỷ Quỷ tới rồi", "镇鬼局的人来了") == "Quỷ Quỷ"
+    assert dup_word("Từ từ thôi", "慢慢来") is None            # zh lặp → láy hợp lệ
+    assert dup_word("Dần dần sẽ quen", "逐渐会习惯") is None    # láy tự nhiên
+    assert dup_word("Trấn Quỷ Cục tới rồi", "镇鬼局来了") is None
