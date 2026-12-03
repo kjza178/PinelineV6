@@ -135,9 +135,30 @@ def find_repeats(rows: list[dict], key: str = "text", *, max_gap: float = MAX_GA
     return {"drop": drop, "trim": trim, "why": why}
 
 
-def dedupe_rows(rows: list[dict], key: str = "text", *, label: str = "[asr-dedupe]") -> tuple[list[dict], dict]:
-    """Áp find_repeats: bỏ câu lặp, cắt phần đầu trùng; câu bị bỏ «mảnh của câu sau» → câu sau nhận mốc đầu sớm hơn.
-    Trả (rows mới, info {n_drop, n_trim, examples})."""
+_END_PUNCT = "。．.！!？?，,、；;：:… "
+
+
+def dedupe_rows(rows: list[dict], key: str = "text", *, label: str = "[asr-dedupe]",
+                max_pass: int = 3) -> tuple[list[dict], dict]:
+    """Chạy _dedupe_once tới khi không còn gì đổi (tối đa max_pass lượt) — gộp xong có thể lộ cặp lặp mới
+    (đo job thật: lượt 2 còn bắt thêm ~20 cặp)."""
+    total = {"n_drop": 0, "n_trim": 0, "examples": []}
+    for _ in range(max(1, max_pass)):
+        rows, info = _dedupe_once(rows, key, label=label)
+        total["n_drop"] += info["n_drop"]
+        total["n_trim"] += info["n_trim"]
+        total["examples"] += info["examples"]
+        if not (info["n_drop"] or info["n_trim"]):
+            break
+    total["examples"] = total["examples"][:8]
+    return rows, total
+
+
+def _dedupe_once(rows: list[dict], key: str = "text", *, label: str = "[asr-dedupe]") -> tuple[list[dict], dict]:
+    """Áp find_repeats: bỏ câu lặp; câu bị bỏ «mảnh của câu sau» → câu sau nhận mốc đầu sớm hơn.
+    Đuôi câu trước = đầu câu này → GỘP thành 1 câu (câu trước bỏ dấu cuối + phần còn lại, hết = hết câu này) — đo job
+    thật: câu trước thường là mảnh Nano cắt cụt ở mép đoạn («从今天。» + «从今天开始，» → «从今天开始，»); chỉ cắt thì
+    còn mẩu lẻ «开始，» khó dịch. Trả (rows mới, info {n_drop, n_trim, examples})."""
     res = find_repeats(rows, key)
     out: list[dict] = []
     pending_start = None
@@ -148,6 +169,14 @@ def dedupe_rows(rows: list[dict], key: str = "text", *, label: str = "[asr-dedup
                 pending_start = st if pending_start is None else min(pending_start, st)
             continue
         nr = dict(r)
+        if p in res["trim"] and out:
+            prev = out[-1]
+            prev[key] = str(prev.get(key) or "").rstrip(_END_PUNCT) + res["trim"][p]
+            try:
+                prev["end"] = round(max(float(prev.get("end") or 0), float(r.get("end") or 0)), 3)
+            except (TypeError, ValueError):
+                pass
+            continue
         if p in res["trim"]:
             nr[key] = res["trim"][p]
         if pending_start is not None:
@@ -160,6 +189,6 @@ def dedupe_rows(rows: list[dict], key: str = "text", *, label: str = "[asr-dedup
     ex = [f"{rows[p].get(key)!r}: {res['why'][p]}" for p in sorted(res["why"])][:8]
     info = {"n_drop": len(res["drop"]), "n_trim": len(res["trim"]), "examples": ex}
     if info["n_drop"] or info["n_trim"]:
-        print(f"{label} gỡ lặp do vùng đệm ASR: bỏ {info['n_drop']} câu, cắt đầu {info['n_trim']} câu · "
+        print(f"{label} gỡ lặp do vùng đệm ASR: bỏ {info['n_drop']} câu, gộp {info['n_trim']} cặp trùng đuôi/đầu · "
               + " | ".join(ex[:4]), flush=True)
     return out, info

@@ -7,6 +7,8 @@
   Mới `engines/asr/overlap_dedupe.py`: bỏ mảnh nằm trong câu kề (kể cả gần giống), bỏ mảnh đứng trước câu đầy đủ, cắt
   đầu câu trùng đuôi câu trước. Áp ở Nano (job mới) + TRƯỚC căn mốc ở nano_fa (job cũ: chạy lại ASR chỉ tốn căn mốc)
   + lưới ở bước dịch (câu lặp → «…», không lồng tiếng, không lên phụ đề). **Restart server**. Job cũ: «Dịch lại».
+  Đo trên ASR thật (3081 câu): bỏ 182 mảnh/lặp, GỘP 57 cặp «đuôi câu trước = đầu câu sau» thành 1 câu (thay vì cắt
+  để lại mẩu lẻ như «级还用研究？»), chạy lặp tới khi hết → 2842 câu. Job làm bằng V2 phải chạy lại ASR trên V6.
 - **Đăng YouTube: lỗi không còn im lặng** (docs/fixes/2026-12-03-yt-publish-silent.md): mỗi lượt (job, kênh) ghi trạng thái
   chờ đăng / đang đăng / đã đăng / lỗi + lý do vào manifest (`yt_publish_status`). Tab YouTube của job hiện ngay cạnh từng
   kênh; lỗi bật thông báo đỏ (SSE `yt.publish`); nút «Nhật ký» có dòng «YT lỗi / YT đã đăng». Trước: lỗi «không thấy job

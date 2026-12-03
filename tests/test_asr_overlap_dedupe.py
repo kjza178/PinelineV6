@@ -24,7 +24,15 @@ def test_near_duplicate_and_overlap_trim():
     rows = [_r(140.38, 142.46, "竟然趁着我看黄欣赏艺术？"), _r(142.46, 142.94, "跟着我看黄，"),
             _r(142.94, 144.46, "欣赏艺术的功夫闯进我的小区。")]
     out, _ = dedupe_rows(rows)
-    assert [r["text"] for r in out] == ["竟然趁着我看黄欣赏艺术？", "的功夫闯进我的小区。"]
+    assert [r["text"] for r in out] == ["竟然趁着我看黄欣赏艺术的功夫闯进我的小区。"]
+    assert out[0]["end"] == 144.46
+
+
+def test_overlap_merges_cut_fragment_real_examples():
+    rows = [_r(1.0, 1.6, "从今天。"), _r(1.6, 2.5, "从今天开始，"),
+            _r(5.0, 6.2, "你说的能救我们的是这个。"), _r(6.2, 7.0, "救我们的是这个人类，")]
+    out, _ = dedupe_rows(rows)
+    assert [r["text"] for r in out] == ["从今天开始，", "你说的能救我们的是这个人类，"]
 
 
 def test_exact_tiny_repeat_dropped_but_real_replies_kept():

@@ -26,3 +26,15 @@ câu còn ~0.07 s và làm trôi mốc câu bên cạnh (_assign_times chia ch�
 ## Recheck
 - tests/test_asr_overlap_dedupe.py (ví dụ thật từ ảnh + câu đáp thật không bị bỏ + lưới bước dịch) — Pass.
 - Toàn bộ test — Pass (cloud). Windows: chờ user chạy lại 1 job.
+
+## Bổ sung — đo trên ASR thật (job 82ee20a16de6, tạo bởi V2)
+
+`asr.fun_nano.json` 3081 câu → 2842 câu: bỏ 182 câu lặp/mảnh, **gộp** 57 cặp «đuôi câu trước = đầu câu sau».
+- Đổi cách xử lý cặp trùng đuôi/đầu: trước CẮT đầu câu sau (còn mẩu lẻ «级还用研究？», «开始，»), nay GỘP vào câu
+  trước (bỏ dấu cuối câu trước + phần còn lại; hết = hết câu sau) — câu trước gần như luôn là mảnh Nano cắt cụt ở
+  mép đoạn: «从今天。»+«从今天开始，» → «从今天开始，»; «您必是首次突破的那批突破3S。»+«…3S级还用研究？» →
+  «您必是首次突破的那批突破3S级还用研究？».
+- Chạy lặp tới khi không còn gì đổi (≤ 3 lượt): gộp xong lộ thêm cặp lặp mới (lượt 2 bắt thêm 9 bỏ + 12 gộp).
+- Còn sót (cố ý): câu kề diễn đạt lại («初步推断鬼种已经达到。» / «初步推断鬼众已经达到了A级。»), lặp nguyên văn cách
+  > 1 s — có thể là thoại thật (nhân vật nhắc lại).
+- Recheck: Pass ở cloud (tests/test_asr_overlap_dedupe.py 7 test + suite đầy đủ). Chờ chạy lại ASR job thật trên V6.
