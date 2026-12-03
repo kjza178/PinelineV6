@@ -162,21 +162,36 @@ def readings_fold(ch: str) -> set[str]:
 
 
 def align_pairs(zh: str, vi: str) -> list[tuple[str, str]] | None:
-    """Ghép chữ↔âm khi độ dài khớp hoặc lệch 1 (bỏ âm đệm nhi/mà/chi…)."""
+    """Ghép chữ↔âm khi độ dài khớp hoặc dư 1 âm (âm đệm nhi/chi…).
+
+    2026-12-03: ghép THEO ÂM ĐỌC trước, không chỉ theo vị trí. Tiếng Việt hay ĐẢO trật tự (镇鬼局 = «Cục Trấn Quỷ»,
+    江省 = «Tỉnh Giang»): ghép vị trí ra 镇↔Cục, 鬼↔Trấn → enforce_char_consistency «sửa» 鬼 về Quỷ → «Cục Quỷ Quỷ»
+    (job 82ee…: plan đúng, auditor làm hỏng, rồi cả phim dịch theo thuật ngữ hỏng).
+      - mọi chữ biết âm đều khớp đúng chỗ → ghép theo vị trí như cũ (giữ khả năng bắt bẫy kiểu 逆→Nghị);
+      - khớp đủ mọi chữ nhưng đảo chỗ → ghép theo âm (đúng cặp);
+      - đảo chỗ mà còn chữ chưa rõ âm → None (không đoán, không sửa)."""
     chars = zh_chars(zh)
     syls = vi_syllables(vi)
-    if not chars or not syls:
+    if not chars or not syls or len(syls) not in (len(chars), len(chars) + 1):
         return None
-    if len(chars) == len(syls):
-        return list(zip(chars, syls))
-    # Lệch 1: thử bỏ 1 âm tiết VI không có trong Unihan của bất kỳ chữ nào
-    if len(syls) == len(chars) + 1:
-        for drop in range(len(syls)):
-            kept = syls[:drop] + syls[drop + 1 :]
-            return list(zip(chars, kept))
-    if len(chars) == len(syls) + 1:
-        # thiếu 1 âm — không auto-fix đủ
-        return None
+    used: set[int] = set()
+    match: dict[int, int] = {}
+    for i, ch in enumerate(chars):
+        rf = readings_fold(ch)
+        if not rf:
+            continue
+        cands = [j for j in range(len(syls)) if j not in used and _fold(syls[j]) in rf]
+        if cands:
+            j = min(cands, key=lambda j: abs(j - i))
+            match[i] = j
+            used.add(j)
+    if len(match) == len(chars):
+        return [(ch, syls[match[i]]) for i, ch in enumerate(chars)]
+    # còn chữ chưa khớp âm: chỉ ghép theo vị trí khi mọi chữ ĐÃ khớp nằm đúng chỗ (bỏ tối đa 1 âm đệm)
+    for drop in ([None] if len(syls) == len(chars) else range(len(syls))):
+        idx = [j for j in range(len(syls)) if j != drop]
+        if all(idx[i] == j for i, j in match.items()):
+            return [(ch, syls[idx[i]]) for i, ch in enumerate(chars)]
     return None
 
 

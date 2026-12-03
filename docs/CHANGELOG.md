@@ -1,6 +1,9 @@
 # CHANGELOG — V6
 
 ## 2026-12-03
+- **«Cục Quỷ Quỷ» do bộ kiểm Hán-Việt** (docs/fixes/2026-12-03-hv-auditor-reorder.md): plan trả đúng 镇鬼局 = «Cục Trấn Quỷ»,
+  `hv_auditor` ghép chữ↔âm theo vị trí (tiếng Việt đảo trật tự) rồi «sửa» 鬼 → «Cục Quỷ Quỷ». Nay ghép theo âm đọc.
+  **Restart :8806**. Job cũ: sửa glossary.json (hoặc bảng bộ) rồi «Dịch lại».
 - **Lặp trong câu + «từ lặp» bản dịch** (docs/fixes/2026-12-03-asr-overlap-repeats.md, Bổ sung 2): ASR lặp vòng ≥ 4 lần
   trong 1 câu → 1 lần (2–3 lần = thoại thật, giữ); cờ `dupword` khi bản dịch lặp từ («Cục Quỷ Quỷ») mà zh không lặp →
   bước sửa dịch lại. **Restart :8806**.
