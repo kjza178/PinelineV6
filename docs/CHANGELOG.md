@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-12-03
+- **hv_auditor: dữ liệu Unihan + chữ giản thể** (docs/fixes/2026-12-03-hv-auditor-reorder.md, Bổ sung 3): thêm
+  `data/unihan/kVietnamese.json` (T17) + `simp2trad.json` (OpenCC) — chữ giản thể thiếu âm mượn âm phồn thể (镇 = trấn);
+  consistency chỉ chuẩn hoá về âm đã có trong glossary (không ép âm Nôm 子 → «Tí»); mục bị chặn sửa gắn `hv_review` (bảng bộ
+  giữ, không xoá như `hv_suspect`). **Restart** :8806.
 - **hv_auditor: siết bất biến** (docs/fixes/2026-12-03-hv-auditor-reorder.md, Bổ sung 2): «sửa cho nhất quán» chỉ khi
   ghép chữ↔âm đã kiểm (mọi chữ khác có âm Unihan và khớp) — Unihan thiếu âm (镇…) → không sửa, gắn `hv_suspect`; lưới cuối
   chặn mọi bản sửa tạo âm lặp («Cục Quỷ Quỷ») ở cả consistency lẫn bẫy 逆. Meta thêm `n_cons_blocked`. **Restart** :8806.

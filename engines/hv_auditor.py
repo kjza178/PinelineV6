@@ -18,6 +18,9 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 KV_PATH = ROOT / "data" / "unihan" / "kVietnamese.json"
+# 2026-12-03: kVietnamese gần như chỉ có chữ PHỒN thể (镇 thiếu, 鎮 = trấn) mà ASR/plan trả GIẢN thể → chữ giản thể thiếu âm
+# mượn âm của chữ phồn thể tương ứng. Bảng giản→phồn: OpenCC STCharacters (Apache-2.0), xem data/unihan/README.md.
+S2T_PATH = ROOT / "data" / "unihan" / "simp2trad.json"
 
 _HAN_RE = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]")
 _PAREN_RE = re.compile(r"[（(].*?[）)]")
@@ -119,7 +122,32 @@ def load_k_vietnamese() -> dict[str, list[str]]:
                 if _fold(r) not in {_fold(x) for x in merged}:
                     merged.append(r)
             out[trad] = out[simp] = merged
+    _fill_from_traditional(out)
     return out
+
+
+def _fill_from_traditional(out: dict[str, list[str]]) -> int:
+    """Chữ giản thể chưa có âm → hợp (union) âm các chữ phồn thể tương ứng. Chỉ LẤP chỗ trống, không đè âm sẵn có."""
+    if not S2T_PATH.is_file():
+        return 0
+    try:
+        s2t = json.loads(S2T_PATH.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        print(f"[hv-auditor] WARN đọc {S2T_PATH.name} lỗi: {e!r} — bỏ lấp âm giản thể")
+        return 0
+    n = 0
+    for simp, trads in (s2t.items() if isinstance(s2t, dict) else []):
+        if not simp or simp in out or not isinstance(trads, list):
+            continue
+        merged: list[str] = []
+        for t in trads:
+            for r in out.get(t) or []:
+                if _fold(r) not in {_fold(x) for x in merged}:
+                    merged.append(r)
+        if merged:
+            out[simp] = merged
+            n += 1
+    return n
 
 
 def zh_chars(zh: str) -> list[str]:
@@ -273,8 +301,8 @@ def audit_entry(zh: str, vi: str) -> dict[str, Any]:
         parts.append(rebuilt[last:])
         result["fixed_vi"] = "".join(parts)
         if _creates_dup(zh, vi, result["fixed_vi"]):          # bất biến: không tạo âm lặp
-            result["fixed_vi"] = None
-            result["suspect"] = True
+            result["fixed_vi"] = None                        # giữ bản gốc, chỉ cảnh báo (không «suspect» → bảng bộ không xoá)
+            result["warn"] = True
             result["issues"].append({"rejected_dup": True})
             return result
         # Nếu vẫn lệch sau sửa đơn âm → ok hơn
@@ -311,6 +339,11 @@ def _replace_syllable_at(vi: str, idx: int, new_syl: str) -> str:
     return "".join(parts)
 
 
+# Cờ «máy KHÔNG dám sửa, người/AI xem lại». Khác hv_suspect: series_glossary XOÁ mục hv_suspect — mục bị chặn sửa vẫn là
+# bản plan gốc (thường đúng, vd «Cục Trấn Quỷ») nên phải GIỮ.
+_REVIEW_FLAG = "hv_review"
+
+
 def _creates_dup(zh: str, before_vi: str, after_vi: str) -> bool:
     """Bất biến: sửa âm KHÔNG được tạo âm tiết lặp mà chữ Hán không lặp («Cục Quỷ Quỷ» cho 镇鬼局)."""
     chs = zh_chars(zh)
@@ -327,7 +360,7 @@ def _alignment_trusted(zh: str, vi: str, pairs: list[tuple[str, str]], ch: str) 
     - mọi chữ KHÁC có âm Unihan đều khớp âm của mình (ghép đã kiểm, không phải đoán vị trí);
     - âm đang gán cho ch không phải âm đọc của một chữ khác trong cùng mục (âm đó thuộc chữ khác, ghép lệch);
     - có ít nhất 1 chữ khác làm mốc, trừ mục 1 chữ.
-    Unihan thiếu âm (vd 镇) → ghép vị trí là ĐOÁN → không sửa, chỉ gắn hv_suspect."""
+    Unihan thiếu âm (vd 镇) → ghép vị trí là ĐOÁN → không sửa, chỉ gắn hv_review."""
     if len(pairs) == 1:
         return True
     anchors = 0
@@ -393,20 +426,17 @@ def enforce_char_consistency(plan: dict) -> list[dict]:
         invalid = [row for row in rows if _fold(row[2]) not in exp_f] if exp_f else list(rows)
         if not invalid:
             continue
+        # 2026-12-03: chỉ chuẩn hoá về âm Unihan khi âm đó ĐÃ có trong glossary (mục khác dùng đúng). kVietnamese nhiều chữ chỉ
+        # có âm Nôm/1 âm (子=tí, 種=chõng, 坂=phẳng) — lấy thẳng âm Unihan sẽ đè «Tử»/«Chủng» đúng thành sai → chỉ gắn hv_review.
         canon = None
-        if len(exp_f) == 1:
-            canon = expect[0]
-        else:
-            for _, _, s in rows:
-                if _fold(s) in exp_f:
-                    canon = s
-                    break
-            if canon is None and len(expect) == 1:
-                canon = expect[0]
+        for _, _, s in rows:
+            if _fold(s) in exp_f:
+                canon = s
+                break
         if not canon:
             for item, _, _syl in invalid:
-                item["hv_suspect"] = True
-            fixes.append({"ch": ch, "action": "suspect", "variants": sorted(folds)})
+                item[_REVIEW_FLAG if exp_f else "hv_suspect"] = True
+            fixes.append({"ch": ch, "action": "review_no_canon" if exp_f else "suspect", "variants": sorted(folds)})
             continue
         for item, idx, syl in invalid:
             if _fold(syl) == _fold(canon):
@@ -415,14 +445,14 @@ def enforce_char_consistency(plan: dict) -> list[dict]:
             zh_i = item.get("zh") or ""
             # 2026-12-03 bất biến: chỉ sửa khi ghép đáng tin + không tạo âm lặp (job 82ee: «Cục Trấn Quỷ» → «Cục Quỷ Quỷ»)
             if not _alignment_trusted(zh_i, vi, item.get("_hv_pairs") or [], ch):
-                item["hv_suspect"] = True
+                item[_REVIEW_FLAG] = True
                 fixes.append({"zh": zh_i, "ch": ch, "before": vi, "action": "suspect_untrusted_align"})
                 continue
             new_vi = _replace_syllable_at(vi, idx, _title_vi(canon))
             if new_vi == vi:
                 continue
             if _creates_dup(zh_i, vi, new_vi):
-                item["hv_suspect"] = True
+                item[_REVIEW_FLAG] = True
                 fixes.append({"zh": zh_i, "ch": ch, "before": vi, "rejected": new_vi, "action": "reject_dup"})
                 continue
             fixes.append({

@@ -6,6 +6,8 @@ import pytest
 
 import engines.hv_auditor as H
 
+_REAL_LOAD = H.load_k_vietnamese          # trước khi fixture thay
+
 
 @pytest.fixture(autouse=True)
 def _kv(monkeypatch):
@@ -70,7 +72,7 @@ def test_missing_reading_positional_guess_never_rewrites(monkeypatch):
     fixes = H.enforce_char_consistency(plan)
     t = plan["terms"][0]
     assert t["vi"] == "Cục Trấn Quỷ"
-    assert t.get("hv_suspect") is True
+    assert t.get("hv_review") is True and not t.get("hv_suspect")
     assert not any(f["action"] == "consistency" for f in fixes)
     assert all("_hv_pairs" not in x for x in plan["terms"])
 
@@ -108,7 +110,7 @@ def test_audit_entry_rejects_dup_fix(monkeypatch):
     """Sửa bẫy (逆: nghị→nghịch) trên cặp ghép sai mà ra âm lặp → bỏ sửa, gắn suspect."""
     monkeypatch.setattr(H, "align_pairs", lambda zh, vi: [("逆", "Nghị"), ("天", "Nghịch")])
     r = H.audit_entry("逆天", "Nghị Nghịch")
-    assert r["fixed_vi"] is None and r["suspect"] is True
+    assert r["fixed_vi"] is None and r["warn"] is True and not r["suspect"]
     assert any(i.get("rejected_dup") for i in r["issues"])
 
 
@@ -121,3 +123,45 @@ def test_meta_counts_only_real_rewrites(monkeypatch):
     H.audit_and_fix_plan(plan, fix=True)
     m = plan["_meta"]["hv_auditor"]
     assert m["n_consistency"] == 0 and m["n_cons_blocked"] >= 1
+
+
+# ── 2026-12-03: kVietnamese chủ yếu phồn thể + nhiều âm Nôm ──
+
+def test_simplified_borrows_traditional_reading(monkeypatch, tmp_path):
+    p = tmp_path / "s2t.json"
+    p.write_text('{"镇": ["鎮"], "发": ["發", "髮"], "种": ["種"]}', encoding="utf-8")
+    monkeypatch.setattr(H, "S2T_PATH", p)
+    out = {"鎮": ["trấn"], "發": ["phát"], "髮": ["phát"], "种": ["chủng"], "種": ["chõng"]}
+    n = H._fill_from_traditional(out)
+    assert out["镇"] == ["trấn"] and out["发"] == ["phát"]
+    assert out["种"] == ["chủng"]                                         # có sẵn → không đè
+    assert n == 2
+
+
+def test_consistency_never_forces_unihan_only_reading(monkeypatch):
+    """种 Unihan chỉ có «chõng» (Nôm): glossary «Chủng»/«Giống» lệch nhau mà không mục nào dùng âm Unihan → không đè."""
+    kv = {"种": ["chõng"], "鬼": ["quỷ"], "火": ["hỏa"]}
+    monkeypatch.setattr(H, "load_k_vietnamese", lambda: kv)
+    plan = {"characters": [], "terms": [{"zh": "鬼种", "vi": "Quỷ Chủng"}, {"zh": "火种", "vi": "Hỏa Giống"}]}
+    fixes = H.enforce_char_consistency(plan)
+    assert [t["vi"] for t in plan["terms"]] == ["Quỷ Chủng", "Hỏa Giống"]
+    assert not any(f["action"] == "consistency" for f in fixes)
+
+
+def test_repo_unihan_data_covers_simplified():
+    """Dữ liệu thật trong repo (data/unihan): 镇 (giản) mượn âm 鎮 = trấn."""
+    kv = _REAL_LOAD()                       # chỉ đọc data/unihan (lru_cache), không ghi
+    assert "trấn" in kv.get("镇", [])
+    assert len(kv) > 8000
+
+
+def test_blocked_entry_kept_in_series_hygiene(monkeypatch):
+    """Mục bị chặn sửa (hv_review) là bản plan gốc → bảng bộ GIỮ, không xoá như hv_suspect."""
+    kv = {"鬼": ["quỷ"], "局": ["cục"], "印": ["ấn"], "兵": ["binh"]}
+    monkeypatch.setattr(H, "load_k_vietnamese", lambda: kv)
+    monkeypatch.setattr(H, "align_pairs", _positional)
+    plan = {"characters": [], "terms": [
+        {"zh": "镇鬼局", "vi": "Cục Trấn Quỷ"}, {"zh": "鬼印", "vi": "Quỷ Ấn"}, {"zh": "鬼兵", "vi": "Quỷ Binh"}]}
+    H.audit_and_fix_plan(plan, fix=True)
+    kept = H.filter_series_entries(plan["terms"], drop_suspect=True)
+    assert "Cục Trấn Quỷ" in [t["vi"] for t in kept]

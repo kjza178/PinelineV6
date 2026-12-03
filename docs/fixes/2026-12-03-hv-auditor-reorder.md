@@ -64,3 +64,20 @@ cũ, PASS sau sửa. Chạy lại glossary thật job 82ee (có/không 镇 trong
 
 **Recheck trên máy:** sau «Dịch lại», `_meta.hv_auditor.n_cons_blocked` > 0 là bình thường (chỉ là cảnh báo); Fail nếu
 glossary có mục mới dạng «X Y Y» mà chữ Hán không lặp.
+
+## Bổ sung 3 — dữ liệu Unihan thật + chữ giản thể + không đè bằng âm Nôm (2026-12-03)
+Chạy glossary job 82ee với `kVietnamese.json` thật của máy (8.306 chữ): **镇 không có** (chỉ 鎮 = trấn); 42 chữ trong
+glossary không tra được — gần như toàn chữ GIẢN thể (镇 阵 陈 赵 杀 话 锁…). File còn nhiều âm Nôm/1 âm: 子 = «tí», 種 = «chõng»,
+坂 = «phẳng».
+1. **Lấp âm chữ giản thể:** `_fill_from_traditional` — chữ giản thể chưa có âm → mượn (hợp) âm các chữ phồn thể tương ứng,
+   theo `data/unihan/simp2trad.json` (OpenCC STCharacters, Apache-2.0). Chỉ lấp chỗ trống, không đè. +~1.000 chữ;
+   glossary 82ee còn thiếu 17 chữ (thiếu cả bản phồn trong kVietnamese: 秦 者 这…).
+2. **Không đè bằng âm Unihan «trần trụi»:** `enforce_char_consistency` chỉ chuẩn hoá về âm Unihan khi âm đó ĐÃ được mục khác
+   trong glossary dùng; trước đây chữ 1 âm (子 → tí) sẽ ép «Tử» → «Tí».
+3. **Cờ `hv_review` thay `hv_suspect` cho mục bị chặn sửa:** `series_glossary` XOÁ mục `hv_suspect` khỏi bảng bộ — mục bị
+   chặn (ghép không tin được / tạo âm lặp / không có âm chuẩn trong glossary) vẫn là bản plan gốc nên phải GIỮ. `audit_entry`
+   từ chối bản sửa lặp → `warn` (không `suspect`).
+4. V6: `data/unihan/kVietnamese.json` đưa vào repo (T17 — trước đó V6 chỉ có 23 âm dự phòng, gần như không kiểm gì).
+- Kết quả glossary 82ee (dữ liệu thật): «Cục Trấn Quỷ» giữ; `n_consistency=0`; bảng bộ giữ 39/39 thuật ngữ. Glossary đã hỏng
+  «Cục Quỷ Quỷ» chỉ được `hv_warn` (không đoán được âm nào sai) → vẫn cần sửa tay / xoá glossary + lưới `dupword` ở bước dịch.
+- Test: tests/test_hv_auditor_reorder.py → 13.
