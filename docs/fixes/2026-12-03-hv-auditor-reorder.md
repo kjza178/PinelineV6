@@ -43,3 +43,24 @@ nhưng đảo chỗ → ghép theo âm; đảo chỗ mà còn chữ chưa rõ â
   `sync_summary_names` sửa theo bảng khi chỉ khác đúng 1 âm là HỌ (không đụng «Nhật Bản»…).
 - Ghi `_meta.name_fixes`. Chính sách romaji là đề xuất — user có thể chọn Hán-Việt đúng âm thay thế.
 - Test: tests/test_hv_auditor_reorder.py (3).
+
+## Bổ sung 2 — siết bất biến: Unihan thiếu âm + chặn consistency tạo âm lặp (2026-12-03)
+**Lỗ còn lại:** `align_pairs` vẫn có đường ghép THEO VỊ TRÍ khi có chữ chưa rõ âm (Unihan thiếu, vd chữ giản thể 镇).
+Ghép vị trí lúc đó là đoán → `enforce_char_consistency` vẫn có thể «sửa» sai và tạo lại «Cục Quỷ Quỷ».
+
+**Fix — hai lớp, độc lập với cách ghép:**
+1. `_alignment_trusted(zh, vi, pairs, ch)` — chỉ cho «sửa cho nhất quán» chữ `ch` khi MỌI chữ khác trong mục đều có âm
+   Unihan và khớp đúng âm của mình (ghép đã kiểm, không đoán), âm đang gán cho `ch` không phải âm của chữ khác trong mục,
+   và có ≥ 1 mốc (trừ mục 1 chữ). Không đạt → không sửa, gắn `hv_suspect`, ghi `action=suspect_untrusted_align`.
+2. `_creates_dup(zh, before, after)` — lưới cuối: bản sửa làm TĂNG số âm tiết lặp trong khi chữ Hán không lặp → bỏ sửa,
+   gắn `hv_suspect`, ghi `action=reject_dup`. Áp cho cả `enforce_char_consistency` và `audit_entry` (bẫy 逆→Nghịch:
+   `issues += {rejected_dup: true}`, `fixed_vi=None`). Chữ Hán tự lặp (哈哈) → âm lặp hợp lệ.
+- `_meta.hv_auditor.n_consistency` giờ chỉ đếm lần sửa THẬT; thêm `n_cons_blocked` (số lần bị chặn bởi 1 hoặc 2).
+- Mục bị chặn vẫn giữ nguyên `vi` của plan → AI/người xem lại qua cờ `hv_suspect`, không bị máy ghi đè.
+
+**Test:** tests/test_hv_auditor_reorder.py thêm 6 (tổng 9) — mô phỏng đường fallback vị trí (monkeypatch `align_pairs`),
+thiếu âm 镇, đủ âm nhưng ghép sai, lưới chặn âm lặp, `audit_entry` từ chối bản sửa lặp, đếm meta. 6 test mới FAIL trên code
+cũ, PASS sau sửa. Chạy lại glossary thật job 82ee (có/không 镇 trong Unihan) → 镇鬼局 vẫn «Cục Trấn Quỷ», `n_consistency=0`.
+
+**Recheck trên máy:** sau «Dịch lại», `_meta.hv_auditor.n_cons_blocked` > 0 là bình thường (chỉ là cảnh báo); Fail nếu
+glossary có mục mới dạng «X Y Y» mà chữ Hán không lặp.

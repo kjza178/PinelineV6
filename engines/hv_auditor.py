@@ -272,6 +272,11 @@ def audit_entry(zh: str, vi: str) -> dict[str, Any]:
             pos = m.end()
         parts.append(rebuilt[last:])
         result["fixed_vi"] = "".join(parts)
+        if _creates_dup(zh, vi, result["fixed_vi"]):          # bất biến: không tạo âm lặp
+            result["fixed_vi"] = None
+            result["suspect"] = True
+            result["issues"].append({"rejected_dup": True})
+            return result
         # Nếu vẫn lệch sau sửa đơn âm → ok hơn
         if not result["suspect"]:
             result["ok"] = True
@@ -306,6 +311,44 @@ def _replace_syllable_at(vi: str, idx: int, new_syl: str) -> str:
     return "".join(parts)
 
 
+def _creates_dup(zh: str, before_vi: str, after_vi: str) -> bool:
+    """Bất biến: sửa âm KHÔNG được tạo âm tiết lặp mà chữ Hán không lặp («Cục Quỷ Quỷ» cho 镇鬼局)."""
+    chs = zh_chars(zh)
+    if len(set(chs)) < len(chs):            # zh tự lặp (哈哈, 一一) → âm lặp là hợp lệ
+        return False
+    def _dups(v: str) -> int:
+        f = [_fold(x) for x in vi_syllables(v)]
+        return len(f) - len(set(f))
+    return _dups(after_vi) > _dups(before_vi)
+
+
+def _alignment_trusted(zh: str, vi: str, pairs: list[tuple[str, str]], ch: str) -> bool:
+    """Chỉ cho «sửa cho nhất quán» chữ ch khi việc ghép chữ↔âm của mục này ĐÁNG TIN:
+    - mọi chữ KHÁC có âm Unihan đều khớp âm của mình (ghép đã kiểm, không phải đoán vị trí);
+    - âm đang gán cho ch không phải âm đọc của một chữ khác trong cùng mục (âm đó thuộc chữ khác, ghép lệch);
+    - có ít nhất 1 chữ khác làm mốc, trừ mục 1 chữ.
+    Unihan thiếu âm (vd 镇) → ghép vị trí là ĐOÁN → không sửa, chỉ gắn hv_suspect."""
+    if len(pairs) == 1:
+        return True
+    anchors = 0
+    syl_of_ch = None
+    for c, syl in pairs:
+        if c == ch and syl_of_ch is None:
+            syl_of_ch = syl
+            continue
+        rf = readings_fold(c)
+        if not rf:
+            return False                     # có chữ chưa rõ âm → vị trí chưa kiểm được
+        if _fold(syl) not in rf:
+            return False
+        anchors += 1
+    if syl_of_ch is not None:
+        for c in set(zh_chars(zh)) - {ch}:
+            if _fold(syl_of_ch) in readings_fold(c):
+                return False
+    return anchors >= 1
+
+
 def enforce_char_consistency(plan: dict) -> list[dict]:
     """
     Cùng chữ Hán → cùng âm VI (ưu tiên Unihan; nếu đã có âm đúng Unihan trong glossary thì dùng nó).
@@ -335,6 +378,7 @@ def enforce_char_consistency(plan: dict) -> list[dict]:
                 continue
             used_idx.add(idx)
             usage.setdefault(ch, []).append((item, idx, syl))
+        item["_hv_pairs"] = pairs
 
     fixes: list[dict] = []
     for ch, rows in usage.items():
@@ -368,8 +412,18 @@ def enforce_char_consistency(plan: dict) -> list[dict]:
             if _fold(syl) == _fold(canon):
                 continue
             vi = item.get("vi") or ""
+            zh_i = item.get("zh") or ""
+            # 2026-12-03 bất biến: chỉ sửa khi ghép đáng tin + không tạo âm lặp (job 82ee: «Cục Trấn Quỷ» → «Cục Quỷ Quỷ»)
+            if not _alignment_trusted(zh_i, vi, item.get("_hv_pairs") or [], ch):
+                item["hv_suspect"] = True
+                fixes.append({"zh": zh_i, "ch": ch, "before": vi, "action": "suspect_untrusted_align"})
+                continue
             new_vi = _replace_syllable_at(vi, idx, _title_vi(canon))
             if new_vi == vi:
+                continue
+            if _creates_dup(zh_i, vi, new_vi):
+                item["hv_suspect"] = True
+                fixes.append({"zh": zh_i, "ch": ch, "before": vi, "rejected": new_vi, "action": "reject_dup"})
                 continue
             fixes.append({
                 "zh": item.get("zh"),
@@ -380,6 +434,8 @@ def enforce_char_consistency(plan: dict) -> list[dict]:
             })
             item["vi"] = new_vi
             item.pop("hv_suspect", None)
+    for _key, item in _iter_named_entries(plan):
+        item.pop("_hv_pairs", None)
     return fixes
 
 
@@ -547,7 +603,8 @@ def audit_and_fix_plan(plan: dict | None, *, fix: bool = True) -> dict:
         "n_fixed": n_fixed,
         "n_suspect": n_suspect,
         "n_ok": n_ok,
-        "n_consistency": len(cons),
+        "n_consistency": sum(1 for c in cons if c.get("action") == "consistency"),
+        "n_cons_blocked": sum(1 for c in cons if c.get("action") in ("suspect_untrusted_align", "reject_dup")),
     }
     plan["_meta"] = meta
 

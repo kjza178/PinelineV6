@@ -1,6 +1,9 @@
 # CHANGELOG — V6
 
 ## 2026-12-03
+- **hv_auditor: siết bất biến** (docs/fixes/2026-12-03-hv-auditor-reorder.md, Bổ sung 2): «sửa cho nhất quán» chỉ khi
+  ghép chữ↔âm đã kiểm (mọi chữ khác có âm Unihan và khớp) — Unihan thiếu âm (镇…) → không sửa, gắn `hv_suspect`; lưới cuối
+  chặn mọi bản sửa tạo âm lặp («Cục Quỷ Quỷ») ở cả consistency lẫn bẫy 逆. Meta thêm `n_cons_blocked`. **Restart** :8806.
 - **«Cục Quỷ Quỷ» do bộ kiểm Hán-Việt** (docs/fixes/2026-12-03-hv-auditor-reorder.md): plan trả đúng 镇鬼局 = «Cục Trấn Quỷ»,
   `hv_auditor` ghép chữ↔âm theo vị trí (tiếng Việt đảo trật tự) rồi «sửa» 鬼 → «Cục Quỷ Quỷ». Nay ghép theo âm đọc.
   **Restart :8806**. Job cũ: sửa glossary.json (hoặc bảng bộ) rồi «Dịch lại».

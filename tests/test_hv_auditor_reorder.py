@@ -51,3 +51,73 @@ def test_japanese_names_romaji_and_summary_sync():
     assert "Diêu Viễn là bảo an" in plan["summary"]
     assert "Nhật Bản" in plan["summary"]                     # «Nhật» không phải họ → không đụng
     assert {f["action"] for f in fx} == {"jp_romaji", "summary_sync"}
+
+
+# ── bất biến (2026-12-03 bổ sung): Unihan thiếu âm → ghép vị trí là ĐOÁN; consistency không được tạo âm lặp ──
+
+def _positional(zh, vi):
+    return list(zip(H.zh_chars(zh), H.vi_syllables(vi)))
+
+
+def test_missing_reading_positional_guess_never_rewrites(monkeypatch):
+    """Unihan thiếu 镇 + ghép theo vị trí (đoán) 镇↔Cục, 鬼↔Trấn, 局↔Quỷ → KHÔNG được ra «Cục Quỷ Quỷ»."""
+    kv = {"鬼": ["quỷ"], "局": ["cục"], "印": ["ấn"], "兵": ["binh"]}      # không có 镇
+    monkeypatch.setattr(H, "load_k_vietnamese", lambda: kv)
+    monkeypatch.setattr(H, "align_pairs", _positional)                    # mô phỏng đường fallback vị trí
+    plan = {"characters": [], "terms": [
+        {"zh": "镇鬼局", "vi": "Cục Trấn Quỷ"},
+        {"zh": "鬼印", "vi": "Quỷ Ấn"}, {"zh": "鬼兵", "vi": "Quỷ Binh"}, {"zh": "局", "vi": "Cục"}]}
+    fixes = H.enforce_char_consistency(plan)
+    t = plan["terms"][0]
+    assert t["vi"] == "Cục Trấn Quỷ"
+    assert t.get("hv_suspect") is True
+    assert not any(f["action"] == "consistency" for f in fixes)
+    assert all("_hv_pairs" not in x for x in plan["terms"])
+
+
+def test_known_readings_but_wrong_alignment_not_trusted(monkeypatch):
+    """Có đủ âm nhưng cặp ghép sai (chữ khác không khớp âm của mình) → không sửa."""
+    monkeypatch.setattr(H, "align_pairs", _positional)
+    plan = {"characters": [], "terms": [
+        {"zh": "镇鬼局", "vi": "Cục Trấn Quỷ"}, {"zh": "鬼印", "vi": "Quỷ Ấn"}, {"zh": "鬼兵", "vi": "Quỷ Binh"}]}
+    H.enforce_char_consistency(plan)
+    assert plan["terms"][0]["vi"] == "Cục Trấn Quỷ"
+
+
+def test_consistency_never_creates_duplicate_syllable(monkeypatch):
+    """Ghép tin được nhưng sửa ra âm lặp mà chữ Hán không lặp → từ chối (reject_dup)."""
+    kv = {"鬼": ["quỷ"], "王": ["vương"]}                                # 印 thiếu âm → chỉ còn 鬼 bị «sửa»
+    monkeypatch.setattr(H, "load_k_vietnamese", lambda: kv)
+    # giả sử bước kiểm ghép lọt (trusted) — lưới cuối vẫn phải chặn «Quỷ Quỷ»
+    monkeypatch.setattr(H, "_alignment_trusted", lambda *a: True)
+    monkeypatch.setattr(H, "align_pairs", _positional)
+    plan = {"characters": [], "terms": [
+        {"zh": "印鬼", "vi": "Quỷ Ma"}, {"zh": "鬼印", "vi": "Quỷ Ấn"}, {"zh": "鬼王", "vi": "Quỷ Vương"}]}
+    fixes = H.enforce_char_consistency(plan)
+    assert plan["terms"][0]["vi"] != "Quỷ Quỷ"
+    assert any(f["action"] == "reject_dup" for f in fixes)
+
+
+def test_creates_dup_rules():
+    assert H._creates_dup("镇鬼局", "Cục Trấn Quỷ", "Cục Quỷ Quỷ")
+    assert not H._creates_dup("哈哈", "Ha Ha", "Ha Ha")                   # chữ Hán tự lặp → hợp lệ
+    assert not H._creates_dup("逆天", "Nghị Thiên", "Nghịch Thiên")
+
+
+def test_audit_entry_rejects_dup_fix(monkeypatch):
+    """Sửa bẫy (逆: nghị→nghịch) trên cặp ghép sai mà ra âm lặp → bỏ sửa, gắn suspect."""
+    monkeypatch.setattr(H, "align_pairs", lambda zh, vi: [("逆", "Nghị"), ("天", "Nghịch")])
+    r = H.audit_entry("逆天", "Nghị Nghịch")
+    assert r["fixed_vi"] is None and r["suspect"] is True
+    assert any(i.get("rejected_dup") for i in r["issues"])
+
+
+def test_meta_counts_only_real_rewrites(monkeypatch):
+    kv = {"鬼": ["quỷ"], "局": ["cục"], "印": ["ấn"], "兵": ["binh"]}
+    monkeypatch.setattr(H, "load_k_vietnamese", lambda: kv)
+    monkeypatch.setattr(H, "align_pairs", _positional)
+    plan = {"characters": [], "terms": [
+        {"zh": "镇鬼局", "vi": "Cục Trấn Quỷ"}, {"zh": "鬼印", "vi": "Quỷ Ấn"}, {"zh": "鬼兵", "vi": "Quỷ Binh"}]}
+    H.audit_and_fix_plan(plan, fix=True)
+    m = plan["_meta"]["hv_auditor"]
+    assert m["n_consistency"] == 0 and m["n_cons_blocked"] >= 1
