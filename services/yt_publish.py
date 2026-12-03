@@ -132,7 +132,7 @@ def set_job_targets(job_ids: list, account_ids: list | None, *, privacy: str | N
             errs.append(f"{jid}: {e}")
             continue
         if targets and jq.is_wired_done(wd):
-            q = publish_on_done(jid)
+            q = publish_on_done(jid, errs)
             if q:
                 done_now.append(jid)
     return {"ok": bool(set_ok), "set": set_ok, "published_now": done_now, "errors": errs,
@@ -145,8 +145,9 @@ def set_targets(job_ids: list, account_id: str | None, *, privacy: str | None = 
                            schedule_hours=schedule_hours, mode="replace" if account_id else "clear")
 
 
-def publish_on_done(job_id: str) -> list:
-    """Job xong: xếp đăng mọi kênh đã gán mà CHƯA đăng. Trả danh sách kênh vừa xếp ([] = không có gì)."""
+def publish_on_done(job_id: str, errors: list | None = None) -> list:
+    """Job xong: xếp đăng mọi kênh đã gán mà CHƯA đăng. Trả danh sách kênh vừa xếp ([] = không có gì).
+    errors (tuỳ chọn): nhận thêm «kênh: lý do» của kênh không xếp được (để UI báo ngay)."""
     import agents.auto_publisher as ap
     from services import yt_accounts
     data = _manifest(job_id)
@@ -158,7 +159,10 @@ def publish_on_done(job_id: str) -> list:
         if acc in ups:
             continue
         if not yt_accounts.has(acc):
-            print(f"[yt-publish] {job_id}: kênh gán «{t.get('channel') or acc}» không còn đăng nhập — bỏ qua", flush=True)
+            msg = "kênh không còn đăng nhập — thêm lại ở Phim đã làm → Kênh YouTube"
+            ap._pub_note(job_id, acc, "error", msg)
+            if errors is not None:
+                errors.append(f"{t.get('channel') or acc}: {msg}")
             continue
         r = ap.enqueue_publish(job_id, privacy=pt.get("privacy"), schedule_hours=pt.get("schedule_hours"), force=True,
                                allow_oversized=False, account_id=acc)
@@ -166,6 +170,8 @@ def publish_on_done(job_id: str) -> list:
               flush=True)
         if r.get("ok"):
             queued.append(acc)
+        elif errors is not None:
+            errors.append(f"{t.get('channel') or acc}: {r.get('error') or 'không xếp được'}")
     return queued
 
 
@@ -182,7 +188,9 @@ def job_status(job_id: str) -> dict:
     except Exception as e:  # noqa: BLE001
         print(f"[yt-publish] đọc hàng đăng: {e}", flush=True)
         pending = []
+    pst = data.get("yt_publish_status") if isinstance(data.get("yt_publish_status"), dict) else {}
     return {"job_id": job_id, "targets": targets_of(data), "uploads": uploads_of(data), "pending": pending,
+            "publish_status": {str(k): v for k, v in pst.items() if isinstance(v, dict)},
             "privacy": pt.get("privacy"), "schedule_hours": pt.get("schedule_hours"),
             "done": bool(jq.is_wired_done(_work_dir(job_id))), **split_info(data)}
 

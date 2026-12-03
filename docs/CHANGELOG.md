@@ -1,6 +1,11 @@
 # CHANGELOG — V6
 
 ## 2026-12-03
+- **Đăng YouTube: lỗi không còn im lặng** (docs/fixes/2026-12-03-yt-publish-silent.md): mỗi lượt (job, kênh) ghi trạng thái
+  chờ đăng / đang đăng / đã đăng / lỗi + lý do vào manifest (`yt_publish_status`). Tab YouTube của job hiện ngay cạnh từng
+  kênh; lỗi bật thông báo đỏ (SSE `yt.publish`); nút «Nhật ký» có dòng «YT lỗi / YT đã đăng». Trước: lỗi «không thấy job
+  trong database», «chưa có file video», upload thất bại (không phải hết hạn mức) trả về mà KHÔNG in log, và UI báo «Đã lưu»
+  dù không xếp được kênh nào. **Restart server** + tải lại trang /v6/.
 - **Audio output theo khuyến nghị YouTube**: encode cuối AAC-LC 48 kHz stereo **384k** (trước 128k khi video 2M, 192k còn
   lại) — khoá mới `RENDER_AUDIO_BITRATE` (mặc định 384k, kẹp 128k–512k). Một nguồn `engines/loudness.aac_args()` cho render
   (mọi nhánh nvenc/x264/chia khúc), tách part (fallback re-encode) và `audio_ab_test`. Chuỗi còn lại vốn đã đúng: mix trung

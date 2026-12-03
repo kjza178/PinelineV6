@@ -66,3 +66,14 @@ def _isolate_disk_library_state(tmp_path_factory, monkeypatch):
     from services import disk_library as dl
     monkeypatch.setattr(dl, "_LAST_HG", tmp_path_factory.mktemp("hglast") / "hg_last_library.json")
     yield
+
+
+@pytest.fixture(autouse=True)
+def _join_publish_drain():
+    """2026-12-03: luồng điều phối hàng đăng YouTube (auto_publisher._drain_thread) do test trước khởi chạy có thể còn
+    sống (giữ _dispatch_lock) sang test sau → test sau gọi drain bị bỏ qua (lỗi theo thứ tự chạy). Đợi nó xong."""
+    yield
+    ap = sys.modules.get("agents.auto_publisher")
+    t = getattr(ap, "_drain_thread", None) if ap else None
+    if t is not None and t.is_alive():
+        t.join(timeout=15)

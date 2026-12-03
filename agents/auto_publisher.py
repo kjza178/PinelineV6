@@ -975,6 +975,77 @@ def _oversized_youtube_reasons(row: dict | None, out_path: str | Path | None) ->
     return reasons
 
 
+
+# ───────────── 2026-12-03: trạng thái đăng TỪNG (job, kênh) — trước lỗi chỉ in console / last_error chung ─────────────
+# Ghi: manifest["yt_publish_status"][kênh] = {status, detail, at} (tab YouTube của job đọc), nhật ký hàng chờ
+# (nút «Nhật ký», sống qua restart), sự kiện SSE «yt.publish» (UI báo ngay), và 1 dòng log console.
+PUB_STATUS_VI = {"queued": "chờ đăng", "running": "đang đăng", "ok": "đã đăng", "error": "lỗi", "skipped": "bỏ qua"}
+
+
+def _channel_name(account_id: str | None) -> str:
+    acc = str(account_id or "")
+    try:
+        from services import yt_accounts
+        return str((yt_accounts.get(acc) or {}).get("title") or acc)
+    except Exception as e:  # noqa: BLE001
+        print(f"[auto-publish] đọc tên kênh {acc}: {e}", flush=True)
+        return acc
+
+
+def _pub_note(job_id: str, account_id: str | None, status: str, detail: str = "") -> None:
+    """Ghi trạng thái đăng của 1 cặp (job, kênh). Không bao giờ ném lỗi (chỉ log)."""
+    acc = str(account_id or _default_v6_account() or "")
+    ch = _channel_name(acc)
+    detail = str(detail or "")[:500]
+    at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[auto-publish] {job_id} → «{ch}»: {PUB_STATUS_VI.get(status, status)}{(' — ' + detail) if detail else ''}",
+          flush=True)
+    wd = _work_dir(job_id)
+    if (wd / "manifest.json").is_file():
+        try:
+            def fn(d):
+                cur = d.get("yt_publish_status") if isinstance(d.get("yt_publish_status"), dict) else {}
+                cur[acc] = {"status": status, "detail": detail, "at": at, "channel": ch}
+                d["yt_publish_status"] = cur
+            js.mutate(wd, fn)
+        except Exception as e:  # noqa: BLE001
+            print(f"[auto-publish] {job_id}: ghi trạng thái đăng vào manifest lỗi: {e}", flush=True)
+    if status != "running":
+        try:
+            import core.job_queue as jq
+            # chỉ khi job thuộc work root của hàng chờ (test dùng thư mục tạm → không ghi nhật ký thật)
+            if Path(jq.WORK_ROOT).resolve() != wd.parent.resolve():
+                raise LookupError(f"work root khác ({wd.parent}) — bỏ ghi nhật ký")
+            with jq._lock:
+                jq._hist_push(job_id, "yt_" + status, f"YouTube «{ch}»: {PUB_STATUS_VI.get(status, status)}"
+                              + (f" — {detail}" if detail else ""))
+        except LookupError:
+            pass
+        except Exception as e:  # noqa: BLE001
+            print(f"[auto-publish] {job_id}: ghi nhật ký lỗi: {e}", flush=True)
+    try:
+        from events.bus import bus
+        bus.publish("yt.publish", {"job_id": job_id, "account_id": acc, "channel": ch, "status": status,
+                                   "detail": detail})
+    except Exception as e:  # noqa: BLE001
+        print(f"[auto-publish] {job_id}: phát sự kiện yt.publish lỗi: {e}", flush=True)
+
+
+def _note_result(job_id: str, account_id: str | None, res: Any) -> None:
+    """Kết quả publish_job → trạng thái (job, kênh)."""
+    r = res if isinstance(res, dict) else {}
+    if r.get("ok") and r.get("queued") and r.get("skipped"):
+        return                                           # cặp này đang chạy ở luồng khác — luồng đó tự ghi
+    if r.get("ok"):
+        _pub_note(job_id, account_id, "ok", str(r.get("yt_url") or "")
+                  + (" (đã đăng từ trước)" if r.get("already_uploaded") else ""))
+    elif r.get("skipped") and not r.get("error"):
+        _pub_note(job_id, account_id, "skipped", str(r.get("reason") or r.get("message") or ""))
+    else:
+        _pub_note(job_id, account_id, "error", str(r.get("error") or r.get("message") or r.get("reason")
+                                                    or "không rõ lỗi (xem console server)"))
+
+
 def enqueue_publish(
     job_id: str,
     privacy: str | None = None,
@@ -1013,7 +1084,7 @@ def enqueue_publish(
         reasons = _oversized_youtube_reasons(row, out_path)
         if reasons:
             msg = "Từ chối auto-publish: file quá dài/nặng cho YouTube (" + "; ".join(reasons) + ")"
-            print(f"[auto-publish] {job_id}: {msg}", flush=True)
+            _pub_note(job_id, account_id, "error", msg + " — xác nhận đăng ở «Phim đã làm» để đăng vẫn")
             return {
                 "ok": False,
                 "error": msg,
@@ -1033,6 +1104,7 @@ def enqueue_publish(
     )
     _sync_queue_state_badge()
     print(f"[auto-publish] Đã xếp job {job_id} vào hàng đợi xuất bản (tổng hàng chờ: {len(items)}).", flush=True)
+    _pub_note(job_id, account_id, "queued")
     _drain_publish_queue_async(manual=True)
     return {"ok": True, "queued": True, "job_id": job_id, "queue_size": len(items)}
 
@@ -1181,6 +1253,7 @@ def _drain_one(item: dict) -> None:
                   "Các bản ghi còn lại giữ trong hàng.", flush=True)
     except Exception as e:  # noqa: BLE001
         print(f"[auto-publish] Lỗi khi xử lý hàng đợi cho job {jid}: {e}", flush=True)
+        _pub_note(jid, item.get("account_id") or None, "error", f"{type(e).__name__}: {e}")
         if _is_yt_upload_limit_error(e):
             _quota_until = time.time() + QUOTA_COOLDOWN_SEC
             update_auto_state(last_error=f"Dừng upload: YouTube uploadLimitExceeded ({jid}): {e}",
@@ -1235,7 +1308,7 @@ def publish_job(
             msg = "Từ chối publish: file quá dài/nặng cho YouTube (" + "; ".join(reasons0) + ")"
             # review B9 (2026-11-29): gỡ bản ghi khỏi hàng đăng — trước để nguyên → luồng drain lấy lại items[0] mỗi
             # giây mãi mãi, mọi video sau bị chặn. Muốn đăng thì xác nhận ở UI (allow_oversized) để xếp lại.
-            print(f"[auto-publish] {job_id}: {msg} — gỡ khỏi hàng đăng", flush=True)
+            _pub_note(job_id, account_id, "error", msg + " — gỡ khỏi hàng đăng")
             _dequeue_job_record(job_id, account_id or None)
             _sync_queue_state_badge()
             return {
@@ -1282,6 +1355,7 @@ def publish_job(
         global_fd, global_lp = acquire_global_publish_lock(job_id)
         if global_fd is None:
             result = {"ok": False, "error": f"Quá thời gian chờ khoá upload toàn cục cho job {job_id}"}
+            _note_result(job_id, acc_eff, result)
             return result
 
         # 2. Chiếm khoá riêng (job, kênh)
@@ -1295,8 +1369,14 @@ def publish_job(
         with _lock:
             _ACTIVE_INFO[key] = {"job_id": job_id, "account_id": acc_eff, "title": job_id, "stage": "metadata",
                                  "progress": 0}
-        result = _publish_job_internal(job_id, privacy=privacy, schedule_hours=schedule_hours, force=force,
-                                       account_id=acc_eff)
+        _pub_note(job_id, acc_eff, "running")
+        try:
+            result = _publish_job_internal(job_id, privacy=privacy, schedule_hours=schedule_hours, force=force,
+                                           account_id=acc_eff)
+        except Exception as e:  # noqa: BLE001
+            _pub_note(job_id, acc_eff, "error", f"{type(e).__name__}: {e}")
+            raise
+        _note_result(job_id, acc_eff, result)
         return result
     finally:
         release_job_lock(lock_fd, lock_path)

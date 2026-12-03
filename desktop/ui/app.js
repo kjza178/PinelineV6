@@ -266,10 +266,12 @@ const refreshQueueSoon = debounce(refreshQueue, 600);
 
 // Nhật ký hàng chờ (file, sống qua restart): gọi 1 lần khi bấm nút.
 const HIST_VI = { done: "xong", failed: "lỗi", stopped: "đã dừng", held: "tạm dừng", parked: "tạm dừng",
-  waiting_review: "chờ soát", sidelined: "nhường ghế" };
+  waiting_review: "chờ soát", sidelined: "nhường ghế",
+  yt_queued: "YT chờ đăng", yt_ok: "YT đã đăng", yt_error: "YT lỗi", yt_skipped: "YT bỏ qua" };
+const HIST_CLS = { sidelined: "held", yt_queued: "held", yt_ok: "done", yt_error: "failed", yt_skipped: "stopped" };
 async function showQueueLog() {
   const d = await api("GET", "/api/v6/queue/history?limit=200");
-  const rows = (d.history || []).map((h) => `<tr><td class="nowrap">${esc(h.at || "")}</td><td><span class="b ${esc(h.status === "sidelined" ? "held" : h.status)}">${esc(HIST_VI[h.status] || h.status)}</span></td>`
+  const rows = (d.history || []).map((h) => `<tr><td class="nowrap">${esc(h.at || "")}</td><td><span class="b ${esc(HIST_CLS[h.status] || h.status)}">${esc(HIST_VI[h.status] || h.status)}</span></td>`
     + `<td title="${esc(h.job_id)}">${esc(h.title || h.job_id)}</td><td class="note">${esc(h.detail || "")}</td></tr>`).join("");
   $("#log-rows").innerHTML = rows || '<tr><td colspan="4" class="note">Chưa có mục nào.</td></tr>';
   $("#dlg-log").showModal();
@@ -608,13 +610,17 @@ function paintYtJob(force) {
   const s = ytJob, accs = ytAcc?.accounts || [];
   if (s.error) { body.innerHTML = `<div class="err">${esc(s.error)}</div>`; return; }
   const tgt = new Set((s.targets || []).map((t) => t.id)), ups = s.uploads || {}, pend = new Set(s.pending || []);
-  const pu = s.part_urls || {};
+  const pu = s.part_urls || {}, pst = s.publish_status || {};
   const rows = accs.map((a) => {
-    const parts = (pu[a.id] || []);
-    const st = parts.length > 1 ? `${parts.map((u, i) => u ? `<a href="${esc(u)}" data-ext>✓ phần ${i + 1}</a>` : `<span class="tag">phần ${i + 1} chưa đăng</span>`).join(" ")}`
+    const parts = (pu[a.id] || []), ps = pst[a.id] || {};
+    // 2026-12-03: trạng thái lượt đăng gần nhất của kênh (lỗi hiện rõ lý do — trước không thấy gì)
+    const errTag = ps.status === "error" ? `<span class="tag bad yt-err" title="${esc(ps.detail || "")}">lỗi ${esc(ps.at || "")}: ${esc((ps.detail || "").slice(0, 140))}</span>` : "";
+    const st = parts.length > 1 ? `${parts.map((u, i) => u ? `<a href="${esc(u)}" data-ext>✓ phần ${i + 1}</a>` : `<span class="tag">phần ${i + 1} chưa đăng</span>`).join(" ")}${errTag}`
       : ups[a.id] ? `<a href="${esc(ups[a.id])}" data-ext>✓ đã đăng</a>`
+      : ps.status === "running" ? `<span class="tag info">đang đăng… (từ ${esc(ps.at || "")})</span>`
       : pend.has(a.id) ? '<span class="tag info">đang chờ đăng</span>'
-      : tgt.has(a.id) ? `<span class="tag">${s.done ? "chưa đăng" : "đăng khi job xong"}</span>` : "";
+      : errTag || (ps.status === "skipped" ? `<span class="tag" title="${esc(ps.detail || "")}">bỏ qua</span>` : "")
+      || (tgt.has(a.id) ? `<span class="tag">${s.done ? "chưa đăng" : "đăng khi job xong"}</span>` : "");
     return `<label class="yt-row"><input type="checkbox" class="yt-pick" value="${esc(a.id)}"${tgt.has(a.id) || ups[a.id] ? " checked" : ""}${ups[a.id] ? " disabled" : ""}>
       ${a.thumb ? `<img src="${esc(a.thumb)}" alt="" referrerpolicy="no-referrer">` : '<span class="yt-ph">▶</span>'}
       <b>${a.default ? "★ " : ""}${esc(a.title)}</b><span class="grow"></span>${st}</label>`;
@@ -648,7 +654,9 @@ async function saveYtJob(btn, clear) {
     const r = await api("POST", `/api/v6/yt/job/${encodeURIComponent(id)}`, clear ? { account_ids: [] }
       : { account_ids: ids, privacy: $("#yt-priv").value, schedule_hours: Number($("#yt-sched").value) || 0 });
     ytJob = r.status; ytJobDirty = false; paintYtJob(true);
-    say(clear ? "Đã bỏ tự đăng cho job này" : (r.published_now?.length ? `Đã xếp đăng lên ${names.join(", ")}` : `Đã lưu — job xong sẽ tự đăng lên ${names.join(", ")}`));
+    if (!clear && r.errors?.length) say(`Không xếp đăng được: ${r.errors.join(" · ")}`, "err");
+    else say(clear ? "Đã bỏ tự đăng cho job này" : (r.published_now?.length ? `Đã xếp đăng lên ${names.join(", ")} — theo dõi trạng thái từng kênh ở đây`
+      : ytJob?.done ? "Không có kênh nào được xếp đăng (đã đăng hết / đang đăng?)" : `Đã lưu — job xong sẽ tự đăng lên ${names.join(", ")}`));
   });
 }
 
@@ -2496,6 +2504,12 @@ function connect() {
   });
   es.addEventListener("series.conflict", () => loadConflicts());
   es.addEventListener("auto_publish.state", (e) => paintPubActive(JSON.parse(e.data)));   // đăng YouTube song song
+  es.addEventListener("yt.publish", (e) => {            // 2026-12-03: trạng thái đăng từng (job, kênh)
+    const d = JSON.parse(e.data), t = jobs.get(d.job_id)?.title || d.job_id;
+    if (d.status === "error") say(`Đăng YouTube lỗi — «${d.channel}» · ${t}: ${d.detail || "?"}`, "err");
+    else if (d.status === "ok") say(`Đã đăng «${t}» lên «${d.channel}»`);
+    if (d.job_id === selected && tab === "yt") { ytJobDirty = false; loadYtJobSoon(); }
+  });
   // E8: cấu hình đổi ở nơi khác (tab khác, Trợ lý AI, films_ui) → làm mới phần đang hiện phụ thuộc cấu hình
   es.addEventListener("config.changed", () => { if (curView === "films") loadPubCfg(); });
   es.addEventListener("test_channel.changed", (e) => {      // đăng nhập kênh test xong (callback Google)

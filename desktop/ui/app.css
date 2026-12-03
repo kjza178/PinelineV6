@@ -415,3 +415,4 @@ input.secret:placeholder-shown { -webkit-text-security: none; text-security: non
 .ms-list label{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;color:var(--text);white-space:nowrap}
 .ms-list label:hover{background:var(--hover)}
 .ms-list .ms-act{display:flex;gap:6px;padding:4px 4px 2px;border-top:1px solid var(--line);margin-top:4px}
+.yt-row .tag.yt-err{white-space:normal;max-width:60%;text-align:right}
