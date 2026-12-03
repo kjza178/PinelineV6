@@ -30,3 +30,24 @@ def test_align_by_reading():
     assert H.align_pairs("逆天", "Nghị Thiên") == [("逆", "Nghị"), ("天", "Thiên")]   # vẫn bắt được bẫy
     assert H.audit_entry("逆天", "Nghị Thiên")["fixed_vi"] == "Nghịch Thiên"
     assert H.align_pairs("逆天而行", "Nghịch Thiên Nhi Hành") is not None
+
+
+def test_japanese_names_romaji_and_summary_sync():
+    plan = {
+        "summary": "Dương Viễn là bảo an; Bản Bản từ Nhật Bản tới; Lâm Phong không liên quan.",
+        "characters": [
+            {"zh": "姚远", "vi": "Diêu Viễn", "role": "Nhân vật chính"},
+            {"zh": "坂本", "vi": "Bản Bản", "role": "Âm Dương Sư Nhật Bản", "aliases": ["坂本くん"], "hv_warn": True},
+            {"zh": "林", "vi": "Lâm", "role": "bạn học"},                      # họ Trung, không dấu hiệu Nhật
+            {"zh": "山口", "vi": "Sơn Khẩu", "role": "thợ mỏ"},               # không dấu hiệu Nhật → giữ
+        ],
+        "pronouns": [{"who": "Bản Bản", "to": "Diêu Viễn", "self": "tôi", "call": "cậu"}],
+        "terms": [],
+    }
+    fx = H.fix_plan_names(plan)
+    vi = {c["zh"]: c["vi"] for c in plan["characters"]}
+    assert vi["坂本"] == "Sakamoto" and vi["山口"] == "Sơn Khẩu" and vi["林"] == "Lâm"
+    assert plan["pronouns"][0]["who"] == "Sakamoto"
+    assert "Diêu Viễn là bảo an" in plan["summary"]
+    assert "Nhật Bản" in plan["summary"]                     # «Nhật» không phải họ → không đụng
+    assert {f["action"] for f in fx} == {"jp_romaji", "summary_sync"}

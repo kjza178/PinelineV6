@@ -383,6 +383,108 @@ def enforce_char_consistency(plan: dict) -> list[dict]:
     return fixes
 
 
+# ───────── 2026-12-03: tên người Nhật + tên trong «summary» (job 82ee…: 坂本 «Bản Bản», summary «Dương Viễn») ─────────
+# Họ Nhật hay gặp (chữ giản thể như ASR/plan trả) → romaji. Chỉ áp khi nhân vật CÓ dấu hiệu Nhật (role / alias kana):
+# 林, 森… cũng là họ Trung → không đổi nếu không có dấu hiệu.
+_JP_SURNAMES: dict[str, str] = {
+    "坂本": "Sakamoto", "山口": "Yamaguchi", "村上": "Murakami", "田中": "Tanaka", "山本": "Yamamoto",
+    "中村": "Nakamura", "小林": "Kobayashi", "佐藤": "Sato", "铃木": "Suzuki", "高桥": "Takahashi",
+    "渡边": "Watanabe", "伊藤": "Ito", "加藤": "Kato", "吉田": "Yoshida", "松本": "Matsumoto", "井上": "Inoue",
+    "木村": "Kimura", "清水": "Shimizu", "山田": "Yamada", "佐佐木": "Sasaki", "池田": "Ikeda", "桥本": "Hashimoto",
+    "石川": "Ishikawa", "藤原": "Fujiwara", "宫本": "Miyamoto", "野村": "Nomura", "坂田": "Sakata", "千叶": "Chiba",
+    "黑田": "Kuroda", "冈田": "Okada", "前田": "Maeda", "藤田": "Fujita", "后藤": "Goto", "近藤": "Kondo",
+    "长谷川": "Hasegawa", "织田": "Oda", "丰臣": "Toyotomi", "德川": "Tokugawa", "宇智波": "Uchiha",
+    "安倍": "Abe", "芦屋": "Ashiya", "土御门": "Tsuchimikado", "服部": "Hattori", "柳生": "Yagyu",
+}
+_JP_HINT_RE = re.compile(r"Nhật|Anh Hoa|Âm Dương Sư|Onmyo|日本|樱花|阴阳师|[\u3040-\u30ff]", re.I)
+_JP_HONORIFIC_RE = re.compile(r"(くん|さん|さま|様|君|大人|先生)$")
+# Họ Việt / Hán-Việt hay gặp — chỉ đồng bộ tên trong summary khi âm khác nhau là một HỌ (tránh «Nhật Bản»→«Bản Bản»)
+_VI_SURNAMES = set("""nguyễn trần lê phạm hoàng huỳnh phan vũ võ đặng bùi đỗ hồ ngô dương lý triệu tống tần lâm diêu vương
+trương lưu tôn hàn đường chu tạ hứa thẩm tiêu mạnh mã cao quách hà lục đinh kim bạch tô từ văn phương đoàn thái
+mộ dung tư đồ âu thượng quan lăng diệp hạ tiết khương mạc lạc cố sở yến giang nhạc""".split())
+
+
+def fix_foreign_names(plan: dict) -> list[dict]:
+    """Nhân vật Nhật (role/alias có dấu hiệu) mà zh là họ Nhật quen → vi = romaji (giữ bản HV ở vi_hv)."""
+    fixes: list[dict] = []
+    for c in plan.get("characters") or []:
+        if not isinstance(c, dict):
+            continue
+        zh = _JP_HONORIFIC_RE.sub("", str(c.get("zh") or "").strip())
+        romaji = _JP_SURNAMES.get(zh)
+        if not romaji:
+            continue
+        hint = " ".join([str(c.get("role") or "")] + [str(a) for a in (c.get("aliases") or [])])
+        if not _JP_HINT_RE.search(hint):
+            continue
+        old = str(c.get("vi") or "")
+        if _fold(old) == _fold(romaji):
+            continue
+        c["vi_hv"] = old
+        c["vi"] = romaji
+        c.pop("hv_warn", None)
+        fixes.append({"zh": c.get("zh"), "before": old, "after": romaji, "action": "jp_romaji"})
+    return fixes
+
+
+def _rename_in_plan(plan: dict, old: str, new: str) -> None:
+    """Đổi tên VI ở các chỗ plan tham chiếu tên nhân vật (cặp xưng hô)."""
+    for pr in plan.get("pronouns") or []:
+        if isinstance(pr, dict):
+            for k in ("who", "to"):
+                if pr.get(k) == old:
+                    pr[k] = new
+
+
+def sync_summary_names(plan: dict) -> list[dict]:
+    """summary nhắc nhân vật bằng tên lệch bảng NHÂN VẬT (vd «Dương Viễn» trong khi 姚远 = «Diêu Viễn») → sửa theo bảng.
+    Chỉ đổi khi: cụm tên Title-case cùng số âm tiết với ĐÚNG MỘT nhân vật, khác đúng 1 âm tiết và âm khác đó là HỌ."""
+    summ = str(plan.get("summary") or "")
+    chars = [c for c in (plan.get("characters") or []) if isinstance(c, dict) and c.get("vi")]
+    if not summ or not chars:
+        return []
+    known = {_fold(str(c["vi"])) for c in chars}
+    for t in plan.get("terms") or []:
+        if isinstance(t, dict) and t.get("vi"):
+            known.add(_fold(str(t["vi"]).split("(")[0].strip()))
+    fixes: list[dict] = []
+    name_re = re.compile(r"(?<![\wÀ-ỹ])((?:[A-ZÀ-ỸĐ][a-zà-ỹđ]+)(?:\s+[A-ZÀ-ỸĐ][a-zà-ỹđ]+){1,2})(?![\wÀ-ỹ])")
+    for m in set(name_re.findall(summ)):
+        if _fold(m) in known:
+            continue
+        syl = m.split()
+        cands = []
+        for c in chars:
+            cs = str(c["vi"]).split()
+            if len(cs) != len(syl):
+                continue
+            diff = [k for k in range(len(cs)) if _fold(cs[k]) != _fold(syl[k])]
+            if len(diff) == 1 and syl[diff[0]].lower() in _VI_SURNAMES and cs[diff[0]].lower() in _VI_SURNAMES:
+                cands.append(c)
+        if len(cands) == 1:
+            new = str(cands[0]["vi"])
+            summ = re.sub(r"(?<![\wÀ-ỹ])" + re.escape(m) + r"(?![\wÀ-ỹ])", new, summ)
+            fixes.append({"summary_name": m, "after": new, "action": "summary_sync"})
+    if fixes:
+        plan["summary"] = summ
+    return fixes
+
+
+def fix_plan_names(plan: dict | None) -> list[dict]:
+    """Chạy cuối audit_and_fix_plan: tên Nhật → romaji, rồi đồng bộ tên trong summary theo bảng NHÂN VẬT."""
+    if not isinstance(plan, dict):
+        return []
+    fixes: list[dict] = []
+    for f in fix_foreign_names(plan):
+        _rename_in_plan(plan, f["before"], f["after"])
+        fixes.append(f)
+    fixes += sync_summary_names(plan)
+    if fixes:
+        print(f"[hv-auditor] tên: " + "; ".join(f"{f.get('zh') or f.get('summary_name')} → {f['after']}"
+                                               for f in fixes), flush=True)
+    return fixes
+
+
 def audit_and_fix_plan(plan: dict | None, *, fix: bool = True) -> dict:
     """
     Chạy auditor trên characters+terms.
@@ -390,6 +492,10 @@ def audit_and_fix_plan(plan: dict | None, *, fix: bool = True) -> dict:
     """
     if not isinstance(plan, dict):
         return {"ok": False, "error": "no plan"}
+    name_fixes = fix_plan_names(plan) if fix else []
+    if name_fixes:
+        meta = plan.get("_meta") if isinstance(plan.get("_meta"), dict) else {}
+        plan["_meta"] = {**meta, "name_fixes": name_fixes}
     if not load_k_vietnamese():
         return {"ok": False, "error": f"thiếu {KV_PATH}", "n_checked": 0}
 

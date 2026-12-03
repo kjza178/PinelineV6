@@ -34,3 +34,12 @@ nhưng đảo chỗ → ghép theo âm; đảo chỗ mà còn chữ chưa rõ â
 - Cờ `dupword` (docs/fixes/2026-12-03-asr-overlap-repeats.md, Bổ sung 2) = lưới bắt kiểu lỗi này ở bước kiểm.
 - Bảng bộ (series_glossary) cũng qua `audit_and_fix_plan` → bộ đã học «Cục Quỷ Quỷ» thì sửa cả bảng bộ.
 - **Restart** :8801 (V2) / :8806 (V6).
+
+## Bổ sung — tên Nhật + tên trong summary (2026-12-03)
+- Glossary job 82ee: 坂本 «Bản Bản» (sai cả âm HV: 坂 = phản), 山口 «Sơn Khẩu», 村上 «Thôn Thượng» — nhân vật Nhật (role
+  «Nhật Bản», alias `坂本くん`). `fix_foreign_names`: họ Nhật quen + có dấu hiệu Nhật → romaji (Sakamoto / Yamaguchi /
+  Murakami), giữ bản cũ ở `vi_hv`, đổi theo trong cặp xưng hô. Không dấu hiệu Nhật (林, 山口 thợ mỏ…) → giữ.
+- `summary` gọi nhân vật chính «Dương Viễn» trong khi bảng 姚远 = «Diêu Viễn» (summary được đưa vào prompt soát ở V2) →
+  `sync_summary_names` sửa theo bảng khi chỉ khác đúng 1 âm là HỌ (không đụng «Nhật Bản»…).
+- Ghi `_meta.name_fixes`. Chính sách romaji là đề xuất — user có thể chọn Hán-Việt đúng âm thay thế.
+- Test: tests/test_hv_auditor_reorder.py (3).
