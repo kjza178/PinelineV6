@@ -1,6 +1,12 @@
 # CHANGELOG — V6
 
 ## 2026-12-03
+- **Câu lặp / trùng trong bản dịch** (docs/fixes/2026-12-03-asr-overlap-repeats.md): gốc ở ASR, không phải bước dịch —
+  Fun-ASR-Nano nhận dạng từng đoạn VAD có đệm 0.35 s + chồng 0.5 s, chữ ở mép bị nghe 2 lần (cuối đoạn trước + đầu đoạn
+  sau); trước chỉ bỏ câu trùng Y HỆT. Job thật: ~10 % câu lặp câu kề, nhiều câu 0.07 s (ForcedAligner ép chữ thừa).
+  Mới `engines/asr/overlap_dedupe.py`: bỏ mảnh nằm trong câu kề (kể cả gần giống), bỏ mảnh đứng trước câu đầy đủ, cắt
+  đầu câu trùng đuôi câu trước. Áp ở Nano (job mới) + TRƯỚC căn mốc ở nano_fa (job cũ: chạy lại ASR chỉ tốn căn mốc)
+  + lưới ở bước dịch (câu lặp → «…», không lồng tiếng, không lên phụ đề). **Restart server**. Job cũ: «Dịch lại».
 - **Đăng YouTube: lỗi không còn im lặng** (docs/fixes/2026-12-03-yt-publish-silent.md): mỗi lượt (job, kênh) ghi trạng thái
   chờ đăng / đang đăng / đã đăng / lỗi + lý do vào manifest (`yt_publish_status`). Tab YouTube của job hiện ngay cạnh từng
   kênh; lỗi bật thông báo đỏ (SSE `yt.publish`); nút «Nhật ký» có dòng «YT lỗi / YT đã đăng». Trước: lỗi «không thấy job

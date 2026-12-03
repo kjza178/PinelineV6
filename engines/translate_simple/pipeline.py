@@ -67,7 +67,9 @@ def _write_outputs(work_dir: Path, rows: list[dict]) -> None:
     from core.fileio import atomic_write_json
     from engines.subs import split_bilingual_rows, sub_split_cfg, to_srt
     max_zh, max_vi, max_dur = sub_split_cfg()
-    display = split_bilingual_rows([dict(r) for r in rows], max_zh=max_zh, max_vi=max_vi, max_dur=max_dur)
+    # câu rác / lặp (vi «…», không lồng tiếng) không lên phụ đề
+    keep = [dict(r) for r in rows if not (r.get("junk") and (r.get("vi") or "").strip() == JUNK_VI)]
+    display = split_bilingual_rows(keep, max_zh=max_zh, max_vi=max_vi, max_dur=max_dur)
     atomic_write_json(work_dir / "script.display.json", display, fsync=False)
     (work_dir / "sub.vi.srt").write_text(to_srt(display, key="vi"), encoding="utf-8")
 
@@ -183,7 +185,7 @@ def _mark_junk(store: ScriptStore) -> int:
             continue
         zh = str(r.get("zh") or "")
         if not is_junk_text(zh):
-            if r.get("junk"):
+            if r.get("junk") and not r.get("dup"):     # câu lặp (dup) do _mark_dup quyết
                 for k in ("junk", "skip_tts"):
                     r.pop(k, None)
                 if (r.get("vi") or "").strip() == JUNK_VI:
@@ -202,6 +204,43 @@ def _mark_junk(store: ScriptStore) -> int:
     if n:
         store.write()
         print(f"[simple] {n} câu ZH rác → tự soát (vi «{JUNK_VI}», không TTS)", flush=True)
+    return n
+
+
+def _mark_dup(store: ScriptStore) -> int:
+    """2026-12-03: lưới an toàn cho câu ASR LẶP do vùng đệm (engines/asr/overlap_dedupe) — job ASR cũ / engine khác.
+    Câu là bản lặp của câu kề → như câu rác: vi «…», rv, junk, dup, skip_tts (giữ slot timeline, không TTS, không
+    phụ đề). Câu chưa soát có đầu trùng đuôi câu trước → cắt phần trùng khỏi zh rồi mới dịch. Câu manual giữ nguyên.
+    Tính lại mỗi lần chạy: câu từng bị đánh dup mà nay không còn lặp → gỡ cờ, dịch lại."""
+    from engines.asr.overlap_dedupe import find_repeats
+    rows = store.rows
+    res = find_repeats([{"start": r.get("start"), "end": r.get("end"), "zh": r.get("zh")} for r in rows], "zh",
+                       max_gap=0.6)
+    n = 0
+    for p, r in enumerate(rows):
+        if is_manual(r):
+            continue
+        if p in res["drop"]:
+            if r.get("dup") and (r.get("vi") or "").strip() == JUNK_VI:
+                continue
+            store.set_vi(r, JUNK_VI, "dup", f"câu ASR lặp ({res['why'].get(p)}) → không dịch, không lồng tiếng")
+            r.update(rv=1, junk=1, dup=1, skip_tts=1)
+            for k in ("s_flags", "fill_pending", "unreviewed_accepted"):
+                r.pop(k, None)
+            n += 1
+            continue
+        if r.get("dup"):
+            for k in ("dup", "junk", "skip_tts", "rv"):
+                r.pop(k, None)
+            store.set_vi(r, "", "dup", "không còn là câu lặp → dịch lại")
+        if p in res["trim"] and not r.get("rv"):
+            old = str(r.get("zh") or "")
+            r["zh"] = res["trim"][p]
+            store.note("dup", r.get("i"), f"cắt đầu trùng câu trước: {old} → {r['zh']}")
+            n += 1
+    if n:
+        store.write()
+        print(f"[simple] {n} câu ASR lặp (vùng đệm) → bỏ / cắt phần trùng", flush=True)
     return n
 
 
@@ -356,6 +395,7 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
     store.stutter_i = _asr_stutter_i(segments)
     _heal_zh_stutter(store)
     n_junk = _mark_junk(store)
+    n_junk += _mark_dup(store)
     store.note("start", None, f"simple run force={force} rereview={rereview} n_asr={len(segments)}")
     # 2026-11-21: chạy lại sau lỗi / restart → nói rõ là LÀM TIẾP (câu đã soát giữ nguyên, chỉ gửi AI câu còn thiếu)
     n_have = sum(1 for r in store.rows if r.get("rv") and not r.get("junk"))

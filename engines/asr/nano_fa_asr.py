@@ -289,6 +289,11 @@ def run_nano_fa(
             raise RuntimeError(f"Thiếu file kết quả Fun-ASR-Nano: {nano_sidecar}")
 
         raw_nano = json.loads(nano_sidecar.read_text(encoding="utf-8"))
+        # 2026-12-03: gỡ câu lặp do vùng đệm/chồng lấn của Nano TRƯỚC khi căn mốc (chữ thừa không có tiếng làm
+        # ForcedAligner ép câu còn 0.07 s và trôi mốc câu bên cạnh). Áp cả cho asr.fun_nano.json cũ (chạy lại ASR
+        # job cũ chỉ tốn bước căn mốc).
+        from engines.asr.overlap_dedupe import dedupe_rows
+        raw_nano, dd_info = dedupe_rows(raw_nano, "text", label=f"[{ENGINE}]")
         print(f"[{ENGINE}] Đã nạp {len(raw_nano)} câu từ Fun-ASR-Nano. Bắt đầu ForcedAlign…", flush=True)
 
         # Bước 2: Direct Forced Alignment ghim mốc trực tiếp
@@ -340,6 +345,7 @@ def run_nano_fa(
                 STAGE, asr_path=str(asr_path), audio_path=str(wav),
                 n_segments=n, language="zh", model=MODEL_ID, engine=ENGINE,
                 asr_engine=ENGINE, fa_ok=fa_meta.get("n_fa_ok", 0),
+                dedupe_drop=dd_info.get("n_drop", 0), dedupe_trim=dd_info.get("n_trim", 0),
                 sec=dur_sec,
             )
         print(f"[ok] {ENGINE}: Hoàn tất {n} câu (FA ok={fa_meta.get('n_fa_ok', 0)}/{fa_meta.get('n_windows', 0)}) trong {dur_sec}s → {asr_path}")

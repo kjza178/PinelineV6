@@ -464,6 +464,10 @@ def _vad_slice_asr(
         lost = sum(b - a for a, b, _ in failed)
         print(f"[fun_asr_nano] CẢNH BÁO: {len(failed)} đoạn lỗi bị bỏ ({lost:.1f}s thoại, dưới ngưỡng "
               f"{_max_failed_ratio():.0%}): " + "; ".join(f"@{a:.0f}s {m}" for a, _, m in failed[:5]), flush=True)
+    # 2026-12-03: chữ trong vùng đệm / chồng lấn bị nhận dạng 2 lần (cuối đoạn trước + đầu đoạn sau) — trên chỉ bỏ câu
+    # trùng Y HỆT; gỡ nốt dạng mảnh / gần giống / đuôi = đầu (engines/asr/overlap_dedupe).
+    from engines.asr.overlap_dedupe import dedupe_rows
+    out, _ = dedupe_rows(out, "text", label="[fun_asr_nano]")
     return out
 
 def audio_sig(wav: Path) -> list | None:
