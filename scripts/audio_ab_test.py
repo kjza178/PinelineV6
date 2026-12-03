@@ -181,7 +181,7 @@ def run(wd: Path, out_dir: Path, start: float | None = None, dur: float = 120.0,
             raw.replace(final)
             note = "không chuẩn hoá"
         raw.unlink(missing_ok=True)
-        _ff(["-i", str(final), "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(final.with_suffix(".m4a"))])
+        _ff(["-i", str(final), *L.aac_args(), str(final.with_suffix(".m4a"))])
         r = A.analyze(final.with_suffix(".m4a"), top=4)
         r.update({"ban": name, "che_do": used, "ghi_chu": note, "ket_luan": A.verdict(r)})
         results.append(r)

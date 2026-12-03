@@ -90,3 +90,10 @@ Sửa:
 - `scripts/audio_diag.py` soi TỪNG CÂU TTS: cắt đỉnh / nhám (ngưỡng như fix_glitches: max(0.06, 1.8×trung vị)) / đầu-đuôi
   cụt, in mốc giờ trong video + lời thoại; mốc «nên nghe» của các file kèm câu đang phát. Có câu cắt đỉnh/nhám → kết luận
   «Rè/vỡ từ TTS … không phải do ffmpeg» → đọc lại câu đó (nút «Đọc lại câu»).
+
+## Bổ sung 3 (2026-12-03): bitrate AAC cuối
+So với khuyến nghị YouTube (AAC-LC, 48 kHz, 384 kbps stereo): V6 chỉ lệch bitrate (128k khi video 2M / 192k). Nay
+`RENDER_AUDIO_BITRATE` mặc định 384k qua `loudness.aac_args()` (thêm `-profile:a aac_low -ac 2`). Lưu ý: giọng TTS 24 kHz
+chỉ có nội dung tới 12 kHz nên khác biệt 192k→384k nhỏ; 128k→384k thì rõ ở nhạc nền/SFX. Bitrate cao không sửa được
+giọng/mix đã rè — nguyên nhân chính vẫn ở các mục trên. Không thêm `+faststart` (YouTube không cần; tốn thêm 1 lượt ghi file).
+Recheck: test_loudness (khoá + encode thật ra aac/LC/48000/2) — Pass.

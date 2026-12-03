@@ -557,7 +557,7 @@ def _run_chunked(video: Path, work_dir: Path, graph: str, venc: list[str], pre_i
 
     # AAC chỉ chạy 1 luồng (~14x realtime) -> encode song song với video, lúc ghép chỉ copy.
     aud = work_dir / "_audio.m4a"
-    acmd = ["ffmpeg", "-y", "-i", _ff_input(mixed, work_dir), "-vn", "-c:a", "aac", "-b:a", abit, "-ar", "48000"]
+    acmd = ["ffmpeg", "-y", "-i", _ff_input(mixed, work_dir), "-vn", *_loudness.aac_args(abit)]
     if total and total > 0:
         acmd += ["-t", f"{total:.3f}"]
     acmd += ["-loglevel", "error", aud.name]
@@ -673,7 +673,7 @@ def _run_chunked(video: Path, work_dir: Path, graph: str, venc: list[str], pre_i
                "-map", "0:v", "-map", "1:a", "-c", "copy"]
     else:
         cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst.name, "-i", _ff_input(mixed, work_dir),
-               "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", abit]
+               "-map", "0:v", "-map", "1:a", "-c:v", "copy", *_loudness.aac_args(abit)]
     if total and total > 0:
         cmd += ["-t", f"{total:.3f}"]
     cmd += ["-loglevel", "error", out_tmp.name]
@@ -2969,12 +2969,11 @@ def run_render(work_dir: str | Path, zoom: float = 1.12, add_sub: bool = True,
         # Giữ đúng mốc thời gian gốc (không làm tròn về lưới 1/fps) — khớp audio cả với nguồn VFR.
         venc += ["-enc_time_base", "demux"]
         cmd += venc
-        abit = "128k" if vbit == "2M" else "192k"
+        abit = _loudness.audio_bitrate()  # RENDER_AUDIO_BITRATE, mặc định 384k (trước: 128k/192k)
         # Không dùng -shortest. Chốt bằng -t theo độ dài video.
         if total_render and total_render > 0:
             cmd += ["-t", f"{total_render:.3f}"]
-        cmd += ["-c:a", "aac", "-b:a", abit, "-ar", "48000",
-                "-loglevel", "error", out_tmp.name]
+        cmd += [*_loudness.aac_args(abit), "-loglevel", "error", out_tmp.name]
         enc_label = (
             "nvenc+hwaccel" if use_hwaccel else
             ("nvenc" if use_nvenc else "x264")
@@ -3055,8 +3054,7 @@ def run_render(work_dir: str | Path, zoom: float = 1.12, add_sub: bool = True,
                              "-pix_fmt", "yuv420p", "-gpu", "0", "-enc_time_base", "demux"]
                     if total_render and total_render > 0:
                         cmd2 += ["-t", f"{total_render:.3f}"]
-                    cmd2 += ["-c:a", "aac", "-b:a", abit, "-ar", "48000",
-                             "-loglevel", "error", out_tmp.name]
+                    cmd2 += [*_loudness.aac_args(abit), "-loglevel", "error", out_tmp.name]
                     rc, err = _ffmpeg_progress(cmd2, total_render, m, cwd=work_dir, lo=enc_lo)
                 if rc != 0:
                     raise RuntimeError(

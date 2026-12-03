@@ -152,3 +152,26 @@ def test_demucs_model_keys(monkeypatch):
     assert S.demucs_model() == ("htdemucs_ft", 3)
     vals.update(DEMUCS_MODEL="bậy", DEMUCS_SHIFTS="99")
     assert S.demucs_model() == ("htdemucs", 5)
+
+
+def test_audio_bitrate_key(monkeypatch):
+    from engines import loudness as L
+    for raw, want in [("", "384k"), (None, "384k"), ("320k", "320k"), ("256", "256k"),
+                      ("64k", "128k"), ("999k", "512k"), ("abc", "384k")]:
+        monkeypatch.setattr("core.config.get", lambda k, d=None, _r=raw: _r if k == "RENDER_AUDIO_BITRATE" else d)
+        assert L.audio_bitrate() == want, raw
+    a = L.aac_args("384k")
+    assert a[a.index("-c:a") + 1] == "aac" and a[a.index("-profile:a") + 1] == "aac_low"
+    assert a[a.index("-ar") + 1] == "48000" and a[a.index("-ac") + 1] == "2"
+
+
+def test_aac_args_encode_real(tmp_path):
+    """ffmpeg chấp nhận đúng bộ tham số; ra AAC-LC 48 kHz stereo."""
+    import subprocess
+    from engines import loudness as L
+    out = tmp_path / "o.m4a"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=1:sample_rate=24000",
+                    *L.aac_args("384k"), str(out)], check=True)
+    info = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,profile,sample_rate,channels",
+                           "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.strip()
+    assert info.split(",")[:4] == ["aac", "LC", "48000", "2"], info

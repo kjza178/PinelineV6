@@ -13,6 +13,9 @@ tăng giọng (RENDER_DUB_VOL) / giảm nền — `scripts/audio_diag.py` cho bi
 
 Khoá pineline.config.json (cùng tên V2): RENDER_LOUDNORM (1/0), RENDER_LOUDNORM_I (−14), RENDER_LOUDNORM_TP (−1.5),
 RENDER_LOUDNORM_MAX_GR (1.0, kẹp 0–3).
+
+Encode cuối (2026-12-03): `aac_args()` — AAC-LC 48 kHz stereo, bitrate RENDER_AUDIO_BITRATE (mặc định 384k,
+khuyến nghị YouTube cho stereo; kẹp 128k–512k). Trước đây 128k (video 2M) / 192k.
 """
 from __future__ import annotations
 
@@ -29,6 +32,30 @@ PEAK_PCT = 99.9
 GAIN_MIN, GAIN_MAX = -6.0, 10.0
 SKIP_DB = 0.3                         # |gain| nhỏ hơn → giữ nguyên file (không thêm pass)
 TP_MARGIN_DB = 1.0
+
+
+AUDIO_BITRATE_DEFAULT = "384k"
+AUDIO_BITRATE_MIN, AUDIO_BITRATE_MAX = 128, 512
+
+
+def audio_bitrate() -> str:
+    """RENDER_AUDIO_BITRATE: "384k" | "320" | 256… → "<n>k" kẹp 128–512. Sai/trống → 384k (có log)."""
+    from core.config import get as cfg
+    raw = str(cfg("RENDER_AUDIO_BITRATE", "") or "").strip().lower()
+    if not raw:
+        return AUDIO_BITRATE_DEFAULT
+    m = re.fullmatch(r"(\d+)\s*k?", raw)
+    if not m:
+        print(f"[loudness] RENDER_AUDIO_BITRATE={raw!r} không hợp lệ → {AUDIO_BITRATE_DEFAULT}", flush=True)
+        return AUDIO_BITRATE_DEFAULT
+    n = min(AUDIO_BITRATE_MAX, max(AUDIO_BITRATE_MIN, int(m.group(1))))
+    return f"{n}k"
+
+
+def aac_args(abit: str | None = None) -> list[str]:
+    """Tham số encode audio cuối cho MP4 (một nguồn cho render + tách part)."""
+    return ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", abit or audio_bitrate(),
+            "-ar", "48000", "-ac", "2"]
 
 
 def _num(key: str, default: float) -> float:

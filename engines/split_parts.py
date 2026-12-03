@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from engines.loudness import aac_args as _aac_args  # audio encode chung với render (RENDER_AUDIO_BITRATE)
 
 # Chuẩn thời lượng lý tưởng mỗi part: 2.0h đến 2.5h (tối đa 3.0h)
 DEFAULT_TARGET_HOURS = 2.5
@@ -400,7 +401,7 @@ def split_video_to_parts(
                         "-ss", str(st), "-to", str(en),
                         "-i", str(video_path),
                         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
-                        "-c:a", "aac", "-b:a", "192k",
+                        *_aac_args(),
                         "-movflags", "+faststart",
                         str(out_file)
                     ]

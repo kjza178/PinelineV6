@@ -1,5 +1,12 @@
 # CHANGELOG — V6
 
+## 2026-12-03
+- **Audio output theo khuyến nghị YouTube**: encode cuối AAC-LC 48 kHz stereo **384k** (trước 128k khi video 2M, 192k còn
+  lại) — khoá mới `RENDER_AUDIO_BITRATE` (mặc định 384k, kẹp 128k–512k). Một nguồn `engines/loudness.aac_args()` cho render
+  (mọi nhánh nvenc/x264/chia khúc), tách part (fallback re-encode) và `audio_ab_test`. Chuỗi còn lại vốn đã đúng: mix trung
+  gian WAV 24-bit 48 kHz, −14 LUFS / −1.5 dBTP giới hạn theo đỉnh, xử lý giọng tắt được (`RENDER_VOICE_FX=off`).
+  **Restart server**; job render sau áp dụng (job đã xong không tự render lại).
+
 ## 2026-12-02
 - **Demucs chọn model / số lượt**: khoá `DEMUCS_MODEL` (htdemucs | htdemucs_ft | mdx_extra | mdx_extra_q | hdemucs_mmi) và
   `DEMUCS_SHIFTS` (1–5). htdemucs 1 lượt (mặc định, như cũ) hay sót giọng gốc «lạo xạo» trong no_vocals.wav → nghe rè dưới
