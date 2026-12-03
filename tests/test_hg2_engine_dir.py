@@ -91,7 +91,9 @@ def test_native_engine_detected_and_cmd(tmp_path, monkeypatch):
     assert rpc.engine_dir() == e and rpc.helper_available() and rpc.is_native()
     cmd = rpc._engine_cmd(e)
     assert cmd[0] == str(e / "hongguo-engine.exe")
-    assert cmd[cmd.index("--data") + 1] == str(tmp_path / "Roaming" / "HongguoDownloader")   # chung dữ liệu với app
+    # 2026-12-03 (engine 3.0.21 khoá engine.lock): data RIÊNG Pineline, không chung với app
+    data = Path(cmd[cmd.index("--data") + 1])
+    assert data.parent == tmp_path / "Roaming" and data.name.startswith("HongguoDownloader-pineline-")
     assert cmd[cmd.index("--save-folder") + 1] == str(lib)
     log = Path(cmd[cmd.index("--log") + 1]).name
     assert log.startswith(rpc.NATIVE_LOG_PREFIX + "-") and log.endswith(".log")     # log theo instance + cổng
@@ -134,7 +136,22 @@ def test_native_cmd_follows_engine_json_and_app_save_folder(tmp_path, monkeypatc
     data.mkdir(parents=True)
     (data / "settings.json").write_text(json.dumps({"saveFolder": "D:\\Lib"}), encoding="utf-8")
     cmd = rpc._engine_cmd(e)
-    assert cmd[cmd.index("--data") + 1] == str(tmp_path / "Roaming") + "\\HongguoDownloader"   # %APPDATA% mở rộng
+    pdata = Path(cmd[cmd.index("--data") + 1])                     # --data của engine.json → data riêng Pineline
+    assert pdata.name.startswith("HongguoDownloader-pineline-v6-")
+    assert (pdata / "settings.json").is_file()                     # chép settings app lần đầu
     assert cmd[cmd.index("--save-folder") + 1] == "D:\\Lib"
     assert "--foo" in cmd and "x.log" not in cmd
     assert Path(cmd[cmd.index("--log") + 1]).name.startswith("engine-native-pineline-v6-")
+
+
+def test_native_data_override_and_prepended(tmp_path, monkeypatch):
+    """engine.json không có --data → vẫn thêm --data riêng; HG_PINELINE_DATA ghi đè."""
+    import json
+    _env(monkeypatch, tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("HG_PINELINE_DATA", str(tmp_path / "PData"))
+    e = _native(tmp_path / "Local" / "HongguoWinUI" / "current" / "engine")
+    (e / "engine.json").write_text(json.dumps({"args": ["--log", "x.log"]}), encoding="utf-8")
+    cmd = rpc._engine_cmd(e)
+    assert cmd[cmd.index("--data") + 1] == str(tmp_path / "PData")
+    assert Path(cmd[cmd.index("--log") + 1]).parent == tmp_path / "PData" / "logs"

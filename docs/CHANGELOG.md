@@ -1,6 +1,11 @@
 # CHANGELOG — V6
 
 ## 2026-12-03
+- **Port V2 (YouTube / Hongguo / too long)** (docs/fixes/2026-12-03-port-v2-yt-hg-llm.md): tiêu đề/mô tả YouTube bỏ «<>»
+  (400 invalidDescription); `is_pid_alive` hỏi mã thoát (khoá mồ côi «đang đăng 51 %»); đăng xong mà chết trước khi ghi link
+  → lần sau dùng lại video, không đăng trùng; Hongguo Engine 3.0.21: `--data` riêng Pineline (hết «helper thoát ngay»
+  vì engine.lock); Aurora 500 «message too long» không thử lại vô ích. Cắt part >12h / chia lô dịch khi cụt: V6 đã có.
+  **Restart :8806**.
 - **Câu lặp / trùng trong bản dịch** (docs/fixes/2026-12-03-asr-overlap-repeats.md): gốc ở ASR, không phải bước dịch —
   Fun-ASR-Nano nhận dạng từng đoạn VAD có đệm 0.35 s + chồng 0.5 s, chữ ở mép bị nghe 2 lần (cuối đoạn trước + đầu đoạn
   sau); trước chỉ bỏ câu trùng Y HỆT. Job thật: ~10 % câu lặp câu kề, nhiều câu 0.07 s (ForcedAligner ép chữ thừa).

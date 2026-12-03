@@ -133,19 +133,53 @@ def _settings_save_folder() -> str | None:
         return None
 
 
+def _inst_port() -> tuple[str, str]:
+    inst = (os.environ.get("PINELINE_INSTANCE") or "v6").strip().lower() or "v6"
+    try:
+        from core.instance import server_port
+        port = str(server_port())
+    except Exception as e:  # noqa: BLE001
+        print(f"[hongguo] đọc cổng instance lỗi: {e}", flush=True)
+        port = (os.environ.get("PINELINE_PORT") or "0").strip()
+    return inst, port
+
+
+def pineline_data_root() -> Path:
+    """Port V2 2026-12-03 (hg-engine-lock): --data RIÊNG của Pineline. Engine ≥ 3.0.21 khoá độc quyền
+    `<data>\\engine.lock`; app Hongguo (WinUI) đang mở giữ lock của %APPDATA%\\HongguoDownloader → engine Pineline
+    spawn cùng --data chết ngay («helper thoát ngay khi start … engine.lock … being used by another process»).
+    Mặc định %APPDATA%\\HongguoDownloader-pineline-<instance>-<cổng>; HG_PINELINE_DATA ghi đè. Thư mục lưu phim
+    (--save-folder) vẫn là Lib thật."""
+    override = (os.environ.get("HG_PINELINE_DATA") or "").strip()
+    if override:
+        return Path(override)
+    inst, port = _inst_port()
+    return Path(os.environ.get("APPDATA", "")) / f"HongguoDownloader-pineline-{inst}-{port}"
+
+
+def _seed_pineline_data(dst_root: Path) -> None:
+    """Lần đầu: chép settings / thiết bị của app sang data riêng (không đụng downloads.json app đang khoá)."""
+    try:
+        (dst_root / "logs").mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"[hongguo] tạo {dst_root} lỗi: {e}", flush=True)
+        return
+    for name in ("settings.json", "device.json", "device-pool.json"):
+        src, dst = _data_root() / name, dst_root / name
+        try:
+            if src.is_file() and not dst.is_file():
+                dst.write_bytes(src.read_bytes())
+        except OSError as e:
+            print(f"[hongguo] chép {name} sang data Pineline lỗi: {e}", flush=True)
+
+
 def native_log_path() -> Path:
     """Log engine của Pineline: …\\logs\\engine-native-pineline-<instance>-<cổng>.log (HG_NATIVE_LOG_NAME ghi đè)."""
     name = (os.environ.get("HG_NATIVE_LOG_NAME") or "").strip()
     if not name:
-        inst = (os.environ.get("PINELINE_INSTANCE") or "v6").strip().lower() or "v6"
-        try:
-            from core.instance import server_port
-            port = str(server_port())
-        except Exception as e:  # noqa: BLE001
-            print(f"[hongguo] đọc cổng instance lỗi: {e}", flush=True)
-            port = (os.environ.get("PINELINE_PORT") or "0").strip()
+        inst, port = _inst_port()
         name = f"{NATIVE_LOG_PREFIX}-{inst}-{port}.log"
-    return _data_root() / "logs" / name
+    return pineline_data_root() / "logs" / name
 
 
 def native_save_folder(default: str = "") -> str:
@@ -173,7 +207,7 @@ def native_save_folder(default: str = "") -> str:
 
 def native_paths() -> tuple[Path, Path, Path]:
     """(--data, --save-folder, --log) Pineline dùng khi engine.json không có."""
-    return _data_root(), Path(native_save_folder()), native_log_path()
+    return pineline_data_root(), Path(native_save_folder()), native_log_path()
 
 
 def _native_cmd(d: Path) -> list[str]:
@@ -190,6 +224,8 @@ def _native_cmd(d: Path) -> list[str]:
         except (OSError, ValueError) as e:
             print(f"[hongguo] đọc {cfg_path} lỗi: {e} → tham số mặc định", flush=True)
     log = native_log_path()
+    data_root = pineline_data_root()
+    _seed_pineline_data(data_root)
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
     except OSError as e:
@@ -199,9 +235,14 @@ def _native_cmd(d: Path) -> list[str]:
         return [str(_native_exe(d)), "--data", str(data), "--save-folder", str(save), "--log", str(log)]
     out: list[str] = []
     i = 0
-    seen_save = seen_log = False
+    seen_save = seen_log = seen_data = False
     while i < len(args):
         a = args[i]
+        if a == "--data" and i + 1 < len(args):
+            out += ["--data", str(data_root)]          # engine.lock: không dùng chung data với app
+            seen_data = True
+            i += 2
+            continue
         if a in ("--save-folder", "--saveFolder") and i + 1 < len(args):
             out += ["--save-folder", native_save_folder(args[i + 1])]
             seen_save = True
@@ -214,6 +255,8 @@ def _native_cmd(d: Path) -> list[str]:
             continue
         out.append(a)
         i += 1
+    if not seen_data:
+        out = ["--data", str(data_root), *out]
     if not seen_save:
         out += ["--save-folder", native_save_folder()]
     if not seen_log:
@@ -721,7 +764,7 @@ def rank(*, chart: str | None = None, board: str | None = None,
 # Port V2 2026-12-01 — Engine 3.x (HongguoWinUI ≥ 2.0.17): feed.page NPE («Could not load catalog feed: Object reference
 # not set…») → Browse bằng discover.channel (cursor) + feed.panel (facets). Bộ lọc thể loại cũ → id kênh mới.
 _FEED_DISCOVER_V = 4          # port V2 94d099b: Browse mặc định channel=live (~20 thẻ / lần) thay recommend
-_ENGINE_SPAWN_V = 1          # hot-reload marker: biết chạy hongguo-engine.exe (Engine 3.x)
+_ENGINE_SPAWN_V = 2          # hot-reload marker: 1 = chạy hongguo-engine.exe (3.x); 2 = --data riêng (3.0.21 engine.lock)
 _GENRE_TO_CHANNEL = {
     "short_play": "live", "live": "live", "live_action": "live",
     "comic_series": "motion", "motion": "motion", "comic": "motion",

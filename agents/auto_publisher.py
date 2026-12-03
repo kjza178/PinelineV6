@@ -376,11 +376,20 @@ def is_pid_alive(pid: int) -> bool:
         kernel32 = ctypes.windll.kernel32
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
         h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
-        if h:
+        if not h:
+            return False
+        try:
+            # Port V2 2026-11-30 (upload-resume-orphan-pid): tiến trình ĐÃ CHẾT vẫn OpenProcess được (handle còn ai
+            # giữ) → ô khoá mồ côi, «đang đăng 51%» tới 4 h. Phải hỏi mã thoát: còn chạy = STILL_ACTIVE (259).
+            import ctypes.wintypes as _wt
+            code = _wt.DWORD()
+            if not kernel32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return True                 # không hỏi được → coi như còn (an toàn: không cướp khoá)
+            return int(code.value) == 259
+        finally:
             kernel32.CloseHandle(h)
-            return True
-        return False
-    except Exception:
+    except Exception as e:  # noqa: BLE001
+        print(f"[auto-publish] is_pid_alive({pid}): {e}", flush=True)
         return False
 
 
@@ -717,6 +726,21 @@ def format_youtube_title(ai_title: str, clean_name: str = "", season: int | None
     return _truncate_word_safe(final, 95)
 
 
+def _sanitize_youtube_text(text: str, max_len: int = 5000) -> str:
+    """Port V2 2026-11-30 (yt-invalid-description): YouTube Data API từ chối tiêu đề / mô tả có «<» «>»
+    (HttpError 400 invalidDescription / invalidTitle — mô tả AI sinh hay ghi chú kiểu «Full >12h»). Bỏ <>, «\\n»
+    viết chữ → xuống dòng thật, gộp dòng trống, cắt ≤ max_len (ở ranh giới dòng nếu được)."""
+    import re as _re
+    t = str(text or "").replace("\\n", "\n").replace("\r\n", "\n").replace("\r", "\n")
+    t = t.replace("<", " ").replace(">", " ")
+    t = _re.sub(r"[ \t]+\n", "\n", t)
+    t = _re.sub(r"\n{3,}", "\n\n", t)
+    t = _re.sub(r"[ \t]{2,}", " ", t).strip()
+    if len(t) > max_len:
+        t = t[:max_len].rsplit("\n", 1)[0].rstrip() or t[:max_len]
+    return t
+
+
 # ───────────── 2026-11-30: đăng tiếp (resumable upload session lưu ra đĩa) ─────────────
 RESUME_MAX_AGE_SEC = 6 * 24 * 3600          # phiên upload YouTube sống ~1 tuần
 
@@ -744,6 +768,29 @@ def _resume_save(sess: Path, uri: str, v_path: Path, account_id: str | None, tit
         print(f"[auto-upload] lưu phiên đăng tiếp lỗi: {e}", flush=True)
 
 
+def _resume_mark_done(sess: Path, video_id: str) -> None:
+    """Đăng xong → giữ phiên kèm video_id tới khi người gọi ghi link (resume_finish); chết trước đó → lần sau
+    _resume_attach trả lại video này thay vì đăng trùng."""
+    try:
+        old = json.loads(sess.read_text(encoding="utf-8")) if sess.is_file() else {}
+    except (OSError, ValueError):
+        old = {}
+    try:
+        sess.parent.mkdir(parents=True, exist_ok=True)
+        from core.fileio import atomic_write_json
+        atomic_write_json(sess, {**old, "video_id": str(video_id), "done_at": time.time(),
+                                 "created": old.get("created") or time.time()})
+    except OSError as e:
+        print(f"[auto-upload] ghi dấu đã đăng xong lỗi: {e}", flush=True)
+
+
+def resume_finish(up_res: dict | None) -> None:
+    """Người gọi đã ghi link (DB + manifest) → xoá phiên đăng tiếp."""
+    p = (up_res or {}).get("resume_session")
+    if p:
+        _resume_drop(Path(p))
+
+
 def _resume_drop(sess: Path) -> None:
     try:
         sess.unlink(missing_ok=True)
@@ -758,6 +805,12 @@ def _resume_attach(req, sess: Path, v_path: Path):
         return None
     try:
         d = json.loads(sess.read_text(encoding="utf-8"))
+        if d.get("video_id"):
+            # Lượt trước đã đăng XONG nhưng chưa kịp ghi link vào DB/manifest (chết giữa chừng) → dùng lại video đó,
+            # không đăng video thứ 2 (port ý V2 2026-11-30 «ghi yt_url sớm»).
+            print(f"[auto-upload] {v_path.name} đã đăng xong ở lượt trước (video {d['video_id']}) — không đăng lại",
+                  flush=True)
+            return {"id": str(d["video_id"])}
         uri = str(d.get("uri") or "")
         if not uri or time.time() - float(d.get("created") or 0) > RESUME_MAX_AGE_SEC:
             _resume_drop(sess)
@@ -830,8 +883,8 @@ def upload_to_youtube(
 
     body = {
         "snippet": {
-            "title": str(title)[:100].strip(),
-            "description": str(description)[:5000].strip(),
+            "title": _sanitize_youtube_text(title, 100).replace("\n", " "),
+            "description": _sanitize_youtube_text(description, 5000),
             "tags": clean_tags[:30],
             "categoryId": str(category_id or "24"),
             "defaultLanguage": "vi",
@@ -890,10 +943,11 @@ def upload_to_youtube(
         else:
             raise
 
-    _resume_drop(sess)
     video_id = response.get("id")
     if not video_id:
+        _resume_drop(sess)
         return {"ok": False, "error": "Upload thành công nhưng không lấy được Video ID từ YouTube"}
+    _resume_mark_done(sess, video_id)
 
     yt_url = f"https://youtu.be/{video_id}"
     print(f"[auto-upload] Upload hoàn tất! URL: {yt_url}", flush=True)
@@ -917,6 +971,7 @@ def upload_to_youtube(
         "title": title,
         "privacy": body["status"]["privacyStatus"],
         "publish_at": publish_at,
+        "resume_session": str(sess),
     }
 
 
@@ -1505,6 +1560,7 @@ def _upload_split(job_id: str, parts: list[dict], *, title: str, desc: str, tags
                 return r
             url = r["yt_url"]
             _save_split_url(job_id, account_id, n, k, url, sig=src_sig)
+            resume_finish(r)
         urls.append(url)
         if k == 1:
             first_id = url.rsplit("/", 1)[-1]
@@ -1918,6 +1974,7 @@ def _publish_job_internal(
         ups[str(account_id or "")] = yt_url
         m.data["yt_uploads"] = ups
         js.persist(m)
+        resume_finish(up_res)                 # link đã nằm trong DB + manifest → bỏ dấu «đã đăng xong»
     except Exception as e_mf:  # noqa: BLE001
         print(f"[auto-publish] {job_id}: ghi manifest sau khi đăng lỗi: {e_mf}", flush=True)
     if up_res.get("part_urls"):

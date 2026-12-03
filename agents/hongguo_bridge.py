@@ -55,7 +55,7 @@ def _rpc_mod():
             ("limit" not in sig)
             or (not getattr(rpc, "_FEED_SELECT_AS_LIST", False))
             or (int(getattr(rpc, "_FEED_DISCOVER_V", 0) or 0) < 4)  # Engine 3.x; đủ kênh app + Catalog (port V2)
-            or (int(getattr(rpc, "_ENGINE_SPAWN_V", 0) or 0) < 1)   # Engine 3.x hongguo-engine.exe
+            or (int(getattr(rpc, "_ENGINE_SPAWN_V", 0) or 0) < 2)   # 3.x exe + --data riêng (engine.lock)
             or (int(getattr(rpc, "_PLAYBACK_PREPARE_V", 0) or 0) < 3)
             or (not getattr(rpc, "_SERIES_QUALITIES_FALLBACK", False))
             or (int(getattr(rpc, "_DL_STOP_V", 0) or 0) < 3)

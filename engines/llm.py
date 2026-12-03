@@ -79,6 +79,12 @@ class LLMUnavailable(RuntimeError):
     không được coi như câu rỗng rồi chia lô / để trống."""
 
 
+def _too_long(text: str | None) -> bool:
+    """Thông điệp «nội dung quá dài / vượt context» (Aurora hay trả kèm 500) — engines.cloud_retry.PAYLOAD_TOO_LARGE_RE."""
+    from engines.cloud_retry import PAYLOAD_TOO_LARGE_RE
+    return bool(PAYLOAD_TOO_LARGE_RE.search(text or ""))
+
+
 def _settings() -> tuple[str, str, str]:
     """(base, key, model) đọc LÚC GỌI (file config trước env) — sửa pineline.config.json
     có hiệu lực ngay, không bị đóng băng ở giá trị lúc import."""
@@ -324,8 +330,10 @@ def _chatgpt_chat(
                         headers.pop("Authorization", None)
                         key = ""
                         continue
-                    # 413/400/422 = payload quá lớn hoặc request không hợp lệ — retry cùng body vô ích
-                    if r.status_code in (400, 413, 422):
+                    # 413/400/422 = payload quá lớn hoặc request không hợp lệ — retry cùng body vô ích.
+                    # Port V2 2026-12-02: Aurora trả 500 «message you submitted was too long» → cũng no-retry
+                    # (trước: thử 3 lần × mọi model dự phòng với cùng nội dung quá dài).
+                    if r.status_code in (400, 413, 422) or (r.status_code >= 400 and _too_long(r.text)):
                         raise LLMUnavailable(
                             f"Aurora/ChatGPT {r.status_code} (no-retry): {r.text[:300]}"
                         )
@@ -344,8 +352,8 @@ def _chatgpt_chat(
                 except Exception as e:  # noqa: BLE001
                     # HTTPError/Response với status client-error → không retry cùng payload
                     sc = getattr(getattr(e, "response", None), "status_code", None)
-                    if sc in (400, 413, 422):
-                        raise LLMUnavailable(f"Aurora/ChatGPT {sc} (no-retry): {e}") from e
+                    if sc in (400, 413, 422) or _too_long(str(e)):
+                        raise LLMUnavailable(f"Aurora/ChatGPT {sc or 413} (no-retry): {e}") from e
                     last_err = e
                     if isinstance(e, (requests.Timeout, requests.ConnectionError)):
                         server_down = True

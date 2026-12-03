@@ -64,6 +64,7 @@ class CloudRetryStopped(RuntimeError):
 
 _STATUS_RES = (
     re.compile(r"Aurora/ChatGPT (\d{3}) \(no-retry\)"),
+    re.compile(r"DeepSeek (\d{3}) \(no-retry"),
     re.compile(r"từ chối payload \((\d{3})\)"),
     re.compile(r"thất bại[^:\n]{0,120}:\s*(\d{3})\b"),   # «… thất bại: 429 …» / «… sau 4 lần: 503 …»
     re.compile(r"^\s*(\d{3})\b"),
@@ -74,8 +75,17 @@ _LIMIT_RE = re.compile(
     r"insufficient_quota|requests? per (?:min|minute|hour|day)",
     re.I,
 )
+# Port V2 2026-12-02 (plan-a7-chatgpt-too-long): Aurora/:3377 trả 500 «message you submitted was too long» — gửi lại
+# CÙNG nội dung chỉ lặp lỗi → không backoff như 5xx tạm (người gọi phải thu nhỏ / đổi đường).
+PAYLOAD_TOO_LARGE_RE = re.compile(
+    r"context[ _-]?length|maximum context|payload too large|entity too large|"
+    r"string too long|too many tokens|message you submitted was too long|"
+    r"please edit it and resubmit|prompt is too long",
+    re.I,
+)
 _EXHAUSTED_RE = re.compile(r"thất bại|that bai|timed? ?out|timeout|connection (?:reset|aborted|refused)", re.I)
-_NO_RETRY_STATUS = {400, 401, 403, 404, 413, 422}
+# 402 = Payment Required (DeepSeek hết tiền) — không backoff, người gọi nhảy dự phòng (port V2)
+_NO_RETRY_STATUS = {400, 401, 402, 403, 404, 413, 422}
 _TRANSIENT_STATUS = {500, 502, 503, 504, 520, 522, 524}
 
 
@@ -119,6 +129,8 @@ def classify_cloud_retry(e: BaseException) -> str | None:
     if st in _NO_RETRY_STATUS:
         return None
     text = " | ".join(str(x) for x in _chain(e))
+    if PAYLOAD_TOO_LARGE_RE.search(text):
+        return None
     if _LIMIT_RE.search(text):
         return "limit"
     if st in _TRANSIENT_STATUS:
