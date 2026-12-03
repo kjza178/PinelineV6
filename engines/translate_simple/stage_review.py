@@ -65,6 +65,8 @@ REPAIR_PROMPT = (
     "sư phụ…) hoặc đại từ thay tên là đúng thì giữ và đặt \"ok\":true.\n"
     "- empty: câu chưa có bản dịch → dịch mới từ zh.\n"
     "- cjk: còn chữ Hán → dịch hết sang tiếng Việt.\n"
+    "- dupword: bản dịch lặp từ liền nhau («Cục Quỷ Quỷ») mà zh không lặp → thường là thuật ngữ / tên tổ chức dịch "
+    "sai từng chữ; dịch lại đúng cả cụm (vd 镇鬼局 = Trấn Quỷ Cục), dùng bảng thuật ngữ nếu có.\n"
     "Trả về DUY NHẤT JSON: {\"lines\":[{\"i\":<int>,\"vi\":\"…\",\"spk\":\"…\",\"to\":\"…\",\"conf\":<0..1>,"
     "\"ok\":<true nếu xác nhận câu hiện tại đúng>,\"sua\":\"<CHỈ khi đổi vi: đã sửa gì, ≤12 từ>\"}]} — đủ mọi i "
     "trong DANH SÁCH, không markdown."
