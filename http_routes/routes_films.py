@@ -5,6 +5,7 @@ router này gắn trực tiếp vào server.py (port 8804).
 """
 from __future__ import annotations
 
+import html as _html
 import os
 import sys
 from pathlib import Path
@@ -410,7 +411,7 @@ def _yt_account_callback(code: str, state: str, redirect_uri: str):
         acc = yt_accounts.finish(code, state, redirect_uri)["account"]
     except Exception as e:  # noqa: BLE001
         print(f"[yt-accounts] đăng nhập kênh lỗi: {e}", flush=True)
-        return HTMLResponse(f"<meta charset='utf-8'><h3>Không thêm được kênh: {e}</h3>", status_code=500)
+        return HTMLResponse(f"<meta charset='utf-8'><h3>Không thêm được kênh: {_html.escape(str(e))}</h3>", status_code=500)
     try:
         from events.bus import bus
         bus.publish("yt.accounts.changed", {"id": acc["id"], "title": acc["title"]})
@@ -442,14 +443,14 @@ def tc_callback(req: Request, code: str = Query(""), state: str = Query("")):
         html = f"""
         <html><head><meta charset="utf-8"></head><body style="background:#0f172a;color:#f8fafc;font-family:sans-serif;padding:40px;text-align:center">
         <h2 style="color:#22c55e">🎉 Kết nối Kênh Phụ thành công!</h2>
-        <p>Đã cấp quyền cho kênh: <b>{ch_name}</b></p>
+        <p>Đã cấp quyền cho kênh: <b>{_html.escape(str(ch_name))}</b></p>
         <p style="color:#94a3b8">Có thể đóng trang này và quay lại Pineline — app tự cập nhật.</p>
         <script>setTimeout(function(){{ window.close(); }}, 3000);</script>
         </body></html>
         """
         return HTMLResponse(html)
     except Exception as e:
-        return HTMLResponse(f"<h3>Lỗi xác thực OAuth: {e}</h3>", status_code=500)
+        return HTMLResponse(f"<h3>Lỗi xác thực OAuth: {_html.escape(str(e))}</h3>", status_code=500)
 
 
 @router.post("/test-channel/finish-auth")

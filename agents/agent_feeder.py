@@ -561,6 +561,17 @@ def library_view(base: str) -> dict:
     }
 
 
+def _is_child_dir_name(root: Path, nm) -> bool:
+    """nm là tên 1 thư mục con trực tiếp của root (không phải đường dẫn, không thoát ra ngoài)."""
+    nm = str(nm or "")
+    if not nm.strip() or nm in (".", "..") or "/" in nm or "\\" in nm or ":" in nm or "\0" in nm:
+        return False
+    try:
+        return (Path(root) / nm).resolve().parent == Path(root).resolve()
+    except (OSError, ValueError):
+        return False
+
+
 def library_action(base: str, action: str, names: list[str] | None = None, cores: list[str] | None = None) -> dict:
     st = load_state()
     names, cores = list(names or []), list(cores or [])
@@ -644,6 +655,11 @@ def library_action(base: str, action: str, names: list[str] | None = None, cores
 
         for nm in to_delete:
             p = root / nm
+            if not _is_child_dir_name(root, nm):
+                # tên = 1 thư mục con trực tiếp của thư viện — "..", "a/../..", "C:\\x" → từ chối (xoá thư mục tuỳ ý)
+                errors.append(f"{nm}: tên không hợp lệ — bỏ qua")
+                print(f"[feeder] delete_local từ chối tên không hợp lệ: {nm!r}", flush=True)
+                continue
             if p.is_dir():
                 try:
                     for f in p.rglob("*"):

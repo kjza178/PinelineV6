@@ -18,6 +18,7 @@ try:  # machine-config 11-11: key phụ thuộc máy (cổng/thư mục) — V5/
     from core import machine as _machine
 except ImportError:  # pragma: no cover
     import machine as _machine  # type: ignore
+import html as _html
 import json
 import re
 import os
@@ -648,7 +649,7 @@ def canva_callback(code: str = "", state: str = ""):
         """
         return HTMLResponse(html)
     except Exception as e:
-        return HTMLResponse(f"<h3>❌ Lỗi xác thực Canva: {e}</h3><br><a href='/films/ui'>Quay lại</a>", status_code=500)
+        return HTMLResponse(f"<h3>❌ Lỗi xác thực Canva: {_html.escape(str(e))}</h3><br><a href='/films/ui'>Quay lại</a>", status_code=500)
 
 
 @router.post("/canva/config")
@@ -674,7 +675,8 @@ def canva_create(body: dict):
 
     thumb_bytes = None
     if thumb_filename:
-        thumb_path = meta_studio.THUMB_DIR / thumb_filename
+        # chỉ tên file trong THUMB_DIR — chặn "../../pineline.config.json" (đọc file tuỳ ý rồi đẩy lên Canva)
+        thumb_path = meta_studio.THUMB_DIR / Path(str(thumb_filename).replace("\\", "/")).name
         if thumb_path.is_file():
             try:
                 thumb_bytes = thumb_path.read_bytes()

@@ -32,6 +32,7 @@ HTTP local (UI):
   GET  http://127.0.0.1:8802/hg/preview?sid=<id|tên|số BXH>&ep=1
 """
 from __future__ import annotations
+import html as _html
 import sys as _sync_sys  # sync_from_v2: bootstrap — chạy trực tiếp vẫn import được core.*/engines.*
 from pathlib import Path as _SyncP
 _SYNC_ROOT = str(_SyncP(__file__).resolve().parents[1])
@@ -1072,14 +1073,14 @@ class CtrlHandler(BaseHTTPRequestHandler):
                     .b{{display:inline-block;padding:10px 20px;background:#238636;color:#fff;border-radius:6px;font-weight:600;margin-top:15px}}</style></head>
                     <body><div class="box">
                       <h2>🎉 Kết nối Kênh Phụ Test Thành Công!</h2>
-                      <p>Kênh đã liên kết: <b>{ch_name}</b> ({res.get('email')})</p>
+                      <p>Kênh đã liên kết: <b>{_html.escape(str(ch_name))}</b> ({_html.escape(str(res.get('email') or ''))})</p>
                       <p style="color:#8b949e;font-size:13px">Từ nay Pineline sẽ tự động upload clip mẫu 90s lên kênh này để kiểm tra bản quyền.</p>
                       <a href="/films/ui" class="b">Quay lại Giao diện Pineline</a>
                       <script>setTimeout(function(){{ if(window.opener){{ window.close(); }} else {{ window.location.href='/films/ui'; }} }}, 3000);</script>
                     </div></body></html>
                     """
                 except Exception as e:
-                    html = f"<h3>❌ Lỗi kết nối Google OAuth: {e}</h3><br><a href='/films/ui'>Quay lại</a>"
+                    html = f"<h3>❌ Lỗi kết nối Google OAuth: {_html.escape(str(e))}</h3><br><a href='/films/ui'>Quay lại</a>"
             body = html.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1203,7 +1204,7 @@ class CtrlHandler(BaseHTTPRequestHandler):
             state = qs.get("state") or ""
             err = qs.get("error") or ""
             if err:
-                msg = f"Canva từ chối kết nối: {err}"
+                msg = f"Canva từ chối kết nối: {_html.escape(err)}"
             elif not code:
                 msg = "Thiếu authorization code từ Canva"
             else:
@@ -1212,7 +1213,7 @@ class CtrlHandler(BaseHTTPRequestHandler):
                     canva_client.exchange_code(code, state)
                     msg = "SUCCESS"
                 except Exception as e:
-                    msg = f"Lỗi đổi token: {e}"
+                    msg = f"Lỗi đổi token: {_html.escape(str(e))}"
             html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Canva Connect</title>
 <style>body{{font-family:system-ui;background:#181818;color:#eee;text-align:center;padding:50px}}
 .box{{background:#222;border:1px solid #333;border-radius:8px;padding:30px;max-width:460px;margin:auto}}
@@ -1221,7 +1222,7 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
 <h2>{'🎉 Kết nối Canva thành công!' if msg == 'SUCCESS' else '❌ Lỗi kết nối'}</h2>
 <p>{'Bạn có thể đóng cửa sổ này và quay lại Pineline.' if msg == 'SUCCESS' else msg}</p>
 <button onclick="window.close()">Đóng cửa sổ này</button>
-</div><script>if('{msg}'==='SUCCESS'){{setTimeout(()=>window.close(), 2500);}}</script></body></html>"""
+</div><script>if({'true' if msg == 'SUCCESS' else 'false'}){{setTimeout(()=>window.close(), 2500);}}</script></body></html>"""
             body = html.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")

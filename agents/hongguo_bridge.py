@@ -1928,6 +1928,8 @@ def fetch_poster(name: str, base: str = DEFAULT_BASE) -> tuple[bytes, str]:
     name = (name or "").strip()
     if not name:
         raise RuntimeError("thiếu name")
+    if "/" in name or "\\" in name or name in (".", ".."):
+        raise FileNotFoundError("tên bộ phim không hợp lệ")     # tên = 1 thư mục trong thư viện, không phải đường dẫn
     try:
         from core.film_db import is_junk_hg_name
         if is_junk_hg_name(name):
