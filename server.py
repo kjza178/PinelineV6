@@ -1347,7 +1347,12 @@ async def _local_only_guard(request, call_next):
     host = request.headers.get("host") or ""
     if host and _url_host(host) not in _LOCAL_HOSTS:
         return JSONResponse({"error": "host không được phép"}, status_code=403)
-    if request.url.path.startswith("/api/"):
+    path = request.scope.get("path") or ""          # đã giải mã %xx → %2e%2e cũng thành ".."
+    if "\\" in path or "\0" in path or ".." in path.split("/"):
+        # {job_id}/tên file lấy từ URL rồi ghép đường dẫn ở >30 route → chặn chung tại cổng (path traversal)
+        return JSONResponse({"error": "đường dẫn không hợp lệ"}, status_code=400)
+    # CSRF: mọi route ghi (POST/PUT/PATCH/DELETE — kể cả /films/*, /library/*, /config, /canva/*) + toàn bộ /api/*
+    if request.url.path.startswith("/api/") or request.method not in ("GET", "HEAD", "OPTIONS"):
         origin = request.headers.get("origin")
         if origin is not None and _url_host(origin) not in _LOCAL_HOSTS:
             return JSONResponse({"error": "origin không được phép"}, status_code=403)

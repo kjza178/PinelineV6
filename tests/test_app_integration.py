@@ -177,7 +177,7 @@ def test_v6_script_read_only_view(client, env_inst):
     assert d["exists"] is True and [r["i"] for r in d["rows"]] == [0, 1] and d["wav"] == [1]
     assert (wd / "script.json").read_bytes() == before                # GET không ghi gì
     assert client.get("/api/v6/jobs/khong-co/script").status_code == 404
-    assert client.get("/api/v6/jobs/..%2F..%2Fx/script").status_code == 404
+    assert client.get("/api/v6/jobs/..%2F..%2Fx/script").status_code == 400     # chặn ngay ở cổng (traversal)
 
 
 def test_script_line_edit_is_atomic_and_blocked_while_translating(client, env_inst):
@@ -303,3 +303,22 @@ def test_script_falls_back_to_asr_when_not_translated(client, env_inst):
     (jd / "asr.json").write_text(json.dumps([{"i": 0, "start": 1.0, "end": 2.5, "text": "你好"}]), encoding="utf-8")
     d = client.get("/api/v6/jobs/job-asr/script").json()
     assert d["exists"] is False and d["source"] == "asr" and d["rows"] == [{"i": 0, "start": 1.0, "end": 2.5, "zh": "你好"}]
+
+
+def test_guard_blocks_cross_origin_writes_outside_api(client):
+    """CSRF: route ghi ngoài /api (vd /films/delete, /config) cũng phải chặn Origin lạ."""
+    for path in ("/films/delete", "/config", "/library/action", "/canva/create"):
+        r = client.post(path, json={}, headers={"Origin": "https://evil.example"})
+        assert r.status_code == 403, path
+    r = client.post("/films/delete", json={}, headers={"Referer": "https://evil.example/x"})
+    assert r.status_code == 403
+    r = client.post("/films/delete", json={}, headers={"Origin": "http://127.0.0.1:8897"})
+    assert r.status_code != 403
+
+
+def test_guard_blocks_path_traversal(client):
+    for raw in ("/api/jobs/%2e%2e", "/api/jobs/..%5Cjob-a", "/static/%2e%2e/server.py", "/api/v6/jobs/a%5C..%5Cb/script"):
+        assert client.get(raw).status_code == 400, raw
+    assert client.get("/api/jobs/%2e%2e").status_code == 400
+    assert client.get("/api/jobs/..%5Cjob-a").status_code == 400
+    assert client.get("/api/jobs/job-a").status_code == 200
