@@ -291,13 +291,16 @@ def call_llm(system: str, user: str, want: set[int], *, model: str | None, stop_
         msgs.append({"role": "user", "content": prefix})
     msgs.append({"role": "user", "content": user})
 
+    # Pool luồng + prompt đã dựng theo model GỐC của job. Đổi live sang AI máy giữa chừng vẫn phải qua semaphore
+    # + cắt ngữ cảnh (trước đây so với model sau khi đổi → bỏ qua cả hai, 32 luồng dội vào llama).
+    pool_model = model
     live = cfg.live_model(model, pinned=pinned)
     if live and live != model:
         print(f"{label} Cài đặt đổi model soát {model} → {live} (áp dụng từ lô này)", flush=True)
         model = live
 
     def _call(m):
-        local = _is_local(m) and m != model
+        local = _is_local(m) and m != pool_model
         mm = _local_msgs(msgs, prefix, label) if local else msgs
 
         def _once():

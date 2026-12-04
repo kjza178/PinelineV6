@@ -31,3 +31,38 @@ def test_review_r5_second_job_in_same_process(monkeypatch):
     cfg.live_begin()                 # job 2 khởi động với B (cùng tiến trình server)
     _set(monkeypatch, "C")           # đổi trong lúc job 2 dựng plan
     assert cfg.live_model("B") == "C"
+
+
+def test_live_switch_to_local_still_uses_semaphore(monkeypatch):
+    """Đổi live cloud → AI máy giữa job: pool đã dựng theo cloud (nhiều luồng) → vẫn phải qua _local_sem + cắt prompt."""
+    import contextlib
+
+    import engines.cloud_retry as cr
+    import engines.llm as llm
+    from engines.translate_simple import stage_review as sr
+
+    used = {"sem": 0, "trim": 0, "model": None}
+
+    @contextlib.contextmanager
+    def _sem():
+        used["sem"] += 1
+        yield
+
+    def _trim(msgs, prefix, label):
+        used["trim"] += 1
+        return msgs
+
+    def _chat(msgs, model=None, **kw):
+        used["model"] = model
+        return "{}"
+
+    monkeypatch.setattr(sr.cfg, "live_model", lambda m, pinned=False: "local-q")
+    monkeypatch.setattr(sr, "_is_local", lambda m: str(m).startswith("local"))
+    monkeypatch.setattr(sr, "_local_sem", _sem)
+    monkeypatch.setattr(sr, "_local_msgs", _trim)
+    monkeypatch.setattr(sr, "_is_dead", lambda m: False)
+    monkeypatch.setattr(sr, "parse_lines", lambda out, want: {})
+    monkeypatch.setattr(llm, "chat", _chat)
+    monkeypatch.setattr(cr, "call_with_cloud_retry", lambda fn, **kw: fn())
+    sr.call_llm("sys", "user", {1}, model="cloud-x")
+    assert used == {"sem": 1, "trim": 1, "model": "local-q"}
