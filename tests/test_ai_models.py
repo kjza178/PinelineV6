@@ -252,3 +252,20 @@ def test_aurora_default_address_counts_when_running(conf, monkeypatch):
     au = ai_models.snapshot()["aurora"]
     assert au["configured"] and au["reachable"] and not au["explicit"]
     assert seen and seen[0].startswith("http://127.0.0.1:3377")
+
+
+def test_settings_rejects_exec_keys():
+    """POST /api/settings không được ghi key quyết định lệnh chạy (ghi qua HTTP = chạy lệnh tuỳ ý)."""
+    from http_routes.routes_uploader_settings import is_exec_key
+    for k in ("MODEL_START_CMD", "VIENEU_PY", "OMNI_PYTHON", "HG_LIC_ACTIVATE_EXE", "FFMPEG_BIN", "LLAMA_ARGS"):
+        assert is_exec_key(k), k
+    for k in ("TRANSLATE_MODEL", "LIBRARY_DIR", "VIENEU_BATCH", "RENDER_ENCODER", "SIMPLE_MODEL"):
+        assert not is_exec_key(k), k
+
+
+def test_settings_post_drops_exec_keys(conf, monkeypatch):
+    import http_routes.routes_uploader_settings as R
+    saved = {}
+    monkeypatch.setattr(R.config, "save_config", lambda u: saved.update(u) or u)
+    out = R.update_settings({"MODEL_START_CMD": "calc.exe", "TRANSLATE_MODEL": "local"})
+    assert saved == {"TRANSLATE_MODEL": "local"} and out["rejected_keys"] == ["MODEL_START_CMD"]

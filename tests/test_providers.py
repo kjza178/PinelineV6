@@ -235,3 +235,17 @@ def test_output_cap_configurable_per_provider(fake, monkeypatch):
     assert fake.calls[-1]["body"]["max_tokens"] == 32768
     monkeypatch.setenv("DEEPSEEK_MAX_TOKENS", "abc")
     assert providers.resolve("deepseek/x")[0].out_cap() == 8192
+
+
+def test_list_models_never_sends_saved_key_to_foreign_base(fake):
+    """SSRF: base_url lạ + không kèm key → không gửi key đã lưu đi đâu cả."""
+    p = providers.resolve("deepseek/x")[0]
+    n = len(fake.calls)
+    with pytest.raises(LLMUnavailable) as ei:
+        providers.list_models(p, base_url="https://evil.example/v1")
+    assert "khác địa chỉ đã lưu" in str(ei.value) and len(fake.calls) == n
+    # có kèm key vừa gõ → được hỏi địa chỉ mới bằng CHÍNH key đó
+    from engines.providers._openai import same_host
+    assert same_host("http://127.0.0.1:8083/v1", "http://127.0.0.1:8083/v1/")
+    assert not same_host("http://127.0.0.1:8084/v1", "http://127.0.0.1:8083/v1")
+    assert not same_host("https://api.deepseek.com.evil.example/v1", "https://api.deepseek.com/v1")

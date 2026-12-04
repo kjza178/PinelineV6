@@ -19,6 +19,7 @@ try:  # machine-config 11-11: key phụ thuộc máy (cổng/thư mục) — V5/
 except ImportError:  # pragma: no cover
     import machine as _machine  # type: ignore
 import json
+import re
 import os
 import subprocess
 import sys
@@ -108,6 +109,14 @@ def get_all_settings():
     }
 
 
+_EXEC_KEY_RE = re.compile(r"(_CMD|_COMMAND|_PY|_PYTHON|_EXE|_BIN|_ARGS|_SCRIPT|_SHELL)$|^MODEL_START|^PYTHON", re.I)
+
+
+def is_exec_key(k: str) -> bool:
+    """Key cấu hình quyết định chương trình/lệnh được chạy (MODEL_START_CMD, VIENEU_PY, HG_LIC_ACTIVATE_EXE…)."""
+    return bool(_EXEC_KEY_RE.search(str(k).strip()))
+
+
 @router.post("/api/settings")
 def update_settings(payload: Dict[str, Any] = Body(...)):
     """Lưu cài đặt mới vào pineline.config.json và đồng bộ biến môi trường."""
@@ -146,13 +155,24 @@ def update_settings(payload: Dict[str, Any] = Body(...)):
             if k in tt:
                 updates[k] = str(tt[k]).strip()
 
-    # Nếu người dùng gửi trực tiếp phẳng các key
+    # Nếu người dùng gửi trực tiếp phẳng các key — trừ key quyết định LỆNH/CHƯƠNG TRÌNH được chạy (ghi được qua HTTP
+    # = chạy lệnh tuỳ ý). Các key này chỉ sửa tay trong pineline.config.json.
+    rejected = []
     for k, v in payload.items():
         if k not in ("storage", "ai", "telegram", "tts") and isinstance(v, (str, int, float, bool)):
+            if is_exec_key(k):
+                rejected.append(k)
+                continue
             updates[k] = str(v).strip() if isinstance(v, str) else v
+    if rejected:
+        print(f"[settings] từ chối ghi key chạy lệnh qua HTTP: {rejected}", flush=True)
 
     cfg = config.save_config(updates)
-    return {"ok": True, "message": "Đã lưu cài đặt thành công!", "updated_keys": list(updates.keys())}
+    out = {"ok": True, "message": "Đã lưu cài đặt thành công!", "updated_keys": list(updates.keys())}
+    if rejected:
+        out["rejected_keys"] = rejected
+        out["message"] += f" (bỏ qua {len(rejected)} key chạy lệnh — sửa tay trong pineline.config.json)"
+    return out
 
 
 @router.post("/api/settings/test-telegram")
@@ -196,8 +216,13 @@ def test_llm_conn(payload: Dict[str, Any] = Body(...)):
     """Thử gửi 1 prompt nhỏ đến LLM để đo độ trễ và kiểm tra model."""
     import urllib.request
 
-    base_url = str(payload.get("base_url") or config.llm_settings()["base"]).rstrip("/")   # config: đã lọc LAN
-    api_key = str(payload.get("api_key") or config.get("LLM_API_KEY") or "sk-local").strip()
+    saved_base = str(config.llm_settings()["base"]).rstrip("/")                      # config: đã lọc LAN
+    base_url = str(payload.get("base_url") or saved_base).rstrip("/")
+    api_key = str(payload.get("api_key") or "").strip()
+    if not api_key:
+        from engines.providers._openai import same_host
+        # Key đã lưu chỉ gửi tới đúng địa chỉ đã lưu — base_url lạ không kèm key → không rò key (SSRF)
+        api_key = (str(config.get("LLM_API_KEY") or "") if same_host(base_url, saved_base) else "") or "sk-local"
     model = str(payload.get("model") or config.get("LLM_MODEL") or "local").strip()
 
     t0 = time.time()

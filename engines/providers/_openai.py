@@ -285,6 +285,17 @@ def chat_text(provider: Provider, model: str, messages: list[dict], **kw) -> str
     return ""
 
 
+def same_host(a: str, b: str) -> bool:
+    """Cùng scheme+host+port (so địa chỉ người dùng gõ với địa chỉ đã lưu của key)."""
+    from urllib.parse import urlsplit
+    try:
+        ua, ub = urlsplit((a or "").strip()), urlsplit((b or "").strip())
+        return bool(ua.hostname) and (ua.scheme, (ua.hostname or "").lower(), ua.port) == \
+            (ub.scheme, (ub.hostname or "").lower(), ub.port)
+    except ValueError:
+        return False
+
+
 # ── Danh sách model thật của nhà cung cấp (GET {base}/models) ──
 _MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}       # tên nhà cung cấp → (lúc lấy, [id])
 
@@ -293,10 +304,15 @@ def list_models(provider: Provider, *, api_key: str | None = None, base_url: str
                 timeout: int = 20) -> list[str]:
     """Hỏi nhà cung cấp danh sách model key này dùng được (API chuẩn OpenAI `GET /models`).
     api_key / base_url: dùng tạm (chưa lưu) — vd người dùng vừa gõ key trong Cài đặt AI. Lỗi → LLMUnavailable."""
-    key = (api_key or "").strip() or provider.key()
+    base = ((base_url or "").strip() or provider.base()).rstrip("/")
+    key = (api_key or "").strip()
+    if not key:
+        if not same_host(base, provider.base()):
+            # base_url lạ + không kèm key: KHÔNG gửi key đã lưu tới máy chủ khác (rò key qua SSRF)
+            raise _error(provider, f"địa chỉ {base} khác địa chỉ đã lưu — điền API key cho địa chỉ này rồi bấm lại")
+        key = provider.key()
     if not key:
         raise _error(provider, f"chưa có API key — điền {provider.key_keys[0]} rồi bấm lại")
-    base = ((base_url or "").strip() or provider.base()).rstrip("/")
     url = f"{base}/models"
     try:
         r = requests.get(url, headers={"Authorization": f"Bearer {key}"}, timeout=timeout)
