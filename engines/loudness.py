@@ -137,7 +137,7 @@ def normalize(src: Path, dst: Path, conf: dict | None = None) -> dict:
     if pl["skip"]:
         return {**pl, "applied": False}
     r = subprocess.run(["ffmpeg", "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(src),
-                        "-af", af(pl), "-c:a", "pcm_s24le", "-ar", "48000", str(dst)],
+                        "-af", af(pl), "-c:a", "pcm_s24le", "-ar", "48000", "-rf64", "auto", str(dst)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise RuntimeError(f"chuẩn hoá độ to lỗi: {(r.stderr or '').strip()[-300:]}")

@@ -561,8 +561,10 @@ def _run_chunked(video: Path, work_dir: Path, graph: str, venc: list[str], pre_i
     if total and total > 0:
         acmd += ["-t", f"{total:.3f}"]
     acmd += ["-loglevel", "error", aud.name]
-    aproc = subprocess.Popen(acmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                             encoding="utf-8", errors="replace", cwd=str(work_dir))
+    # stderr ra file, không PIPE: không ai đọc pipe tới khi ffmpeg thoát → đầy buffer là treo vĩnh viễn ở 99%.
+    aerr_path = work_dir / "_audio.err.log"
+    aerr = open(aerr_path, "w", encoding="utf-8", errors="replace")  # noqa: SIM115 — đóng sau khi aproc thoát
+    aproc = subprocess.Popen(acmd, stdout=subprocess.DEVNULL, stderr=aerr, cwd=str(work_dir))
     _no_power_throttle(aproc.pid)
     print(f"[render] chia {n} khúc ~{max(lens):.0f}s · {par} khúc song song · "
           f"cắt tại {', '.join(f'{c:.3f}s' for c in cuts)}", flush=True)
@@ -617,7 +619,8 @@ def _run_chunked(video: Path, work_dir: Path, graph: str, venc: list[str], pre_i
         threads[i].join(timeout=5)
 
     def _cleanup() -> None:
-        for f in parts + [lst, aud]:
+        aerr.close()
+        for f in parts + [lst, aud, aerr_path]:
             try:
                 f.unlink(missing_ok=True)
             except OSError:
@@ -652,9 +655,14 @@ def _run_chunked(video: Path, work_dir: Path, graph: str, venc: list[str], pre_i
             return 1, "stopped by user"
     (work_dir / ".ffmpeg.pid").unlink(missing_ok=True)
     aud_ok = aproc.returncode == 0 and aud.exists() and aud.stat().st_size > 0
+    aerr.close()
     if not aud_ok:
-        print(f"[render] encode audio song song lỗi, encode lại lúc ghép: "
-              f"{(aproc.stderr.read() if aproc.stderr else '')[-200:]}", flush=True)
+        try:
+            atail = aerr_path.read_text(encoding="utf-8", errors="replace")[-200:]
+        except OSError as e:
+            atail = f"(không đọc được log: {e})"
+        print(f"[render] encode audio song song lỗi, encode lại lúc ghép: {atail}", flush=True)
+    aerr_path.unlink(missing_ok=True)
 
     lines = []
     for i, f in enumerate(parts):
@@ -2375,7 +2383,8 @@ def _ensure_mixed_audio(
     if total and total > 0:
         cmd += ["-t", f"{total:.3f}"]
     tmp = work_dir / "mixed_audio.partial.wav"
-    cmd += ["-c:a", "pcm_s24le", "-ar", "48000", "-ac", "2",
+    # -rf64 auto: WAV 24-bit stereo 48 kHz chạm giới hạn 4 GiB của RIFF ở ~4,1 giờ → tự chuyển RF64 khi cần
+    cmd += ["-c:a", "pcm_s24le", "-ar", "48000", "-ac", "2", "-rf64", "auto",
             "-loglevel", "error", tmp.name]
     rc, err = _ffmpeg_progress(cmd, total, m, cwd=work_dir, hi=15.0)
     if rc != 0:
