@@ -1009,7 +1009,6 @@ class CtrlHandler(BaseHTTPRequestHandler):
                 import importlib
                 # Không reload hongguo_bridge — reload làm orphan MainKt (stdio handle mất).
                 global feeder
-                feeder = importlib.reload(feeder)
                 self._json(200, feeder.library_view(BASE))
             except Exception as e:  # noqa: BLE001
                 self._json(500, {"error": str(e)})
@@ -1024,7 +1023,6 @@ class CtrlHandler(BaseHTTPRequestHandler):
         if path in ("/test-channel/status", "/test-channel/recheck-health", "/test-channel/reset-quota"):
             import agents.test_channel as test_channel
             import importlib
-            test_channel = importlib.reload(test_channel)
             if path == "/test-channel/reset-quota":
                 from urllib.parse import parse_qs, urlsplit
                 qs = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
@@ -1038,7 +1036,6 @@ class CtrlHandler(BaseHTTPRequestHandler):
         if path == "/test-channel/auth-url":
             import agents.test_channel as test_channel
             import importlib
-            test_channel = importlib.reload(test_channel)
             from urllib.parse import parse_qs, urlsplit
             qs = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             host = self.headers.get("Host") or f"127.0.0.1:{CTRL_PORT}"
@@ -1053,7 +1050,6 @@ class CtrlHandler(BaseHTTPRequestHandler):
         if path == "/test-channel/callback":
             import agents.test_channel as test_channel
             import importlib
-            test_channel = importlib.reload(test_channel)
             from urllib.parse import parse_qs, urlsplit
             qs = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             code = qs.get("code") or ""
@@ -1194,7 +1190,6 @@ class CtrlHandler(BaseHTTPRequestHandler):
         if path in ("/canva/auth-url", "/api/canva/auth-url"):
             import agents.canva_client as canva_client
             import importlib
-            canva_client = importlib.reload(canva_client)
             try:
                 url, state = canva_client.generate_auth_url()
                 self._json(200, {"ok": True, "url": url, "state": state})
@@ -1354,7 +1349,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             try:
                 import importlib
                 global feeder
-                feeder = importlib.reload(feeder)
                 r = feeder.library_action(BASE, str(body.get("action") or ""), body.get("names"), body.get("cores"))
             except Exception as e:  # noqa: BLE001
                 r = {"ok": False, "error": str(e)}
@@ -1366,7 +1360,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             try:
                 import importlib
                 import agents.hongguo_bridge as hg
-                hg = importlib.reload(hg)
                 try:
                     max_cores = int(body.get("max_cores") or 16)
                 except (TypeError, ValueError):
@@ -1381,7 +1374,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             try:
                 import importlib
                 import engines.title_mt as tmt
-                tmt = importlib.reload(tmt)
                 items = list(body.get("items") or [])
                 self._json(200, tmt.translate_titles(items))
             except Exception as e:  # noqa: BLE001
@@ -1402,7 +1394,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/cut-sample":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             name = str(body.get("name") or "").strip()
             title_vi = str(body.get("title_vi") or "").strip()
             start_sec = int(body.get("start_sec") or 60)
@@ -1413,7 +1404,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/enqueue-test":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             name = str(body.get("name") or "").strip()
             title_vi = str(body.get("title_vi") or "").strip()
             sample_path = str(body.get("sample_path") or "").strip()
@@ -1424,7 +1414,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/test-url":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             name = str(body.get("name") or "").strip()
             url = str(body.get("url") or body.get("video_id") or "").strip()
             r = lib_check.test_library_by_url(name, url)
@@ -1433,7 +1422,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/clear-samples":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             older = float(body.get("older_than_hours") or 0)
             r = lib_check.clear_samples(older_than_hours=older)
             self._json(200, r)
@@ -1441,7 +1429,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/scan-queue":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             check_live = bool(body.get("check_live", True))
             r = lib_check.scan_all_lib_from_yt_queue(check_live=check_live)
             self._json(200 if r.get("ok") else 400, r)
@@ -1456,7 +1443,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/batch-test":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             names = body.get("names")
             limit = int(body.get("limit") or 50)
             privacy = str(body.get("privacy") or "unlisted")
@@ -1484,8 +1470,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             import tools.lib_check as lib_check
             import agents.test_channel as test_channel
             import importlib
-            lib_check = importlib.reload(lib_check)
-            test_channel = importlib.reload(test_channel)
             name = str(body.get("name") or "").strip()
             title_vi = str(body.get("title_vi") or "").strip()
             auto_delete = bool(body.get("auto_delete", False))
@@ -1502,8 +1486,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             import tools.lib_check as lib_check
             import agents.test_channel as test_channel
             import importlib
-            lib_check = importlib.reload(lib_check)
-            test_channel = importlib.reload(test_channel)
             names = body.get("names")
             title_vi_map = body.get("title_vi_map")
             limit = int(body.get("limit") or 500)
@@ -1529,8 +1511,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             import tools.lib_check as lib_check
             import agents.test_channel as test_channel
             import importlib
-            lib_check = importlib.reload(lib_check)
-            test_channel = importlib.reload(test_channel)
             name = str(body.get("name") or "").strip()
             res = test_channel.recheck_single(name)
             self._json(200 if res.get("ok") else 400, res)
@@ -1538,7 +1518,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/test-channel/recheck-pending":
             import agents.test_channel as test_channel
             import importlib
-            test_channel = importlib.reload(test_channel)
             force = bool(body.get("force", False))
             res = test_channel.check_and_process_pending_rechecks(force=force)
             self._json(200, {"ok": True, "count": len(res), "results": res})
@@ -1573,7 +1552,7 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/films/combine":
             try:
                 import importlib
-                feeder_mod = importlib.reload(feeder)
+                feeder_mod = feeder
                 job_ids = body.get("job_ids") or []
                 custom_title_vi = body.get("title_vi")
                 auto_publish = bool(body.get("auto_publish", False))
@@ -1602,7 +1581,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/films/check-block":
             import engines.check_block as check_block
             import importlib
-            check_block = importlib.reload(check_block)
             job_ids = body.get("job_ids")
             if not job_ids and body.get("job_id"):
                 job_ids = [body.get("job_id")]
@@ -1618,7 +1596,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/films/check-block-all":
             import engines.check_block as check_block
             import importlib
-            check_block = importlib.reload(check_block)
             rows = film_db.query(status="uploaded", limit=200)
             results = []
             for row in rows:
@@ -1630,7 +1607,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path in ("/meta/generate", "/api/meta/generate"):
             import agents.meta_studio as meta_studio
             import importlib
-            meta_studio = importlib.reload(meta_studio)
             r = meta_studio.generate_metadata(
                 title_vi=str(body.get("title_vi") or ""),
                 title_zh=str(body.get("title_zh") or ""),
@@ -1644,7 +1620,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path in ("/meta/generate-title", "/api/meta/generate-title"):
             import agents.meta_studio as meta_studio
             import importlib
-            meta_studio = importlib.reload(meta_studio)
             job_id = str(body.get("job_id") or "").strip()
             series_name = str(body.get("series_name") or body.get("title_vi") or body.get("title") or "").strip()
             title_zh = str(body.get("title_zh") or body.get("title") or "").strip()
@@ -1668,7 +1643,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path in ("/meta/thumbnail", "/api/meta/thumbnail"):
             import agents.meta_studio as meta_studio
             import importlib
-            meta_studio = importlib.reload(meta_studio)
             try:
                 poster_src = body.get("poster_url") or body.get("poster_path")
                 if not poster_src and body.get("poster_name"):
@@ -1712,8 +1686,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             import agents.canva_client as canva_client
             import agents.meta_studio as meta_studio
             import importlib
-            canva_client = importlib.reload(canva_client)
-            meta_studio = importlib.reload(meta_studio)
             title = str(body.get("title") or "Thumbnail YouTube").strip()
             poster_name = body.get("poster_name") or ""
             thumb_filename = body.get("thumb_filename") or ""
