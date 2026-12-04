@@ -588,8 +588,13 @@ def run_clone_tts(work_dir: str | Path, engine: str, voice: str, speed: float = 
             continue
         f = out_dir / f"seg_{s['i']:04d}.wav"
         if f.exists() and (f.stat().st_size < 1000 or _dur(f) <= 0.1):
-            done[s["i"]] = _silence_entry(s, out_dir, engine)
-            print(f"[tts] wav hỏng i={s['i']} -> silence", flush=True)
+            # wav hỏng từ lượt trước → xoá để đọc lại (trước đây cắm im lặng vĩnh viễn)
+            try:
+                f.unlink()
+                print(f"[tts] wav hỏng i={s['i']} -> xoá, đọc lại", flush=True)
+            except OSError as e:
+                print(f"[tts] wav hỏng i={s['i']} không xoá được ({e}) -> silence", flush=True)
+                done[s["i"]] = _silence_entry(s, out_dir, engine)
 
     total_target = sum(1 for s in segments if s.get("vi"))
     if force:
@@ -1153,9 +1158,15 @@ def _prog(m, n_done, total, engine, phase, voice: str | None = None, speed: floa
     js.persist(m)
 
 
+# Quá ngưỡng câu mất tiếng (wav thiếu/hỏng) thì TTS báo lỗi thay vì cắm im lặng + done.
+TTS_LOST_MIN = 3
+TTS_LOST_RATIO = 0.05
+
+
 def _finalize(m, segments, done, tts_path, out_dir, engine, voice, speed, keys=None):
     out_dir = Path(out_dir)
     # Vá nốt câu còn thiếu (trivial / wav hỏng) trước khi mark_done
+    lost: list[int] = []      # câu có lời mà KHÔNG có tiếng (wav thiếu/hỏng) — không phải câu trivial
     for s in segments:
         if not s.get("vi") or s["i"] in done:
             continue
@@ -1165,12 +1176,27 @@ def _finalize(m, segments, done, tts_path, out_dir, engine, voice, speed, keys=N
         f = out_dir / f"seg_{s['i']:04d}.wav"
         if f.exists() and (f.stat().st_size < 1000 or _dur(f) <= 0.1):
             done[s["i"]] = _silence_entry(s, out_dir, engine)
+            lost.append(s["i"])
         elif not f.exists():
             # thiếu file thật sự — vẫn silence để pipeline không kẹt "thiếu 1"
             done[s["i"]] = _silence_entry(s, out_dir, engine)
+            lost.append(s["i"])
             print(f"[tts] thiếu seg_{s['i']:04d}.wav -> silence", flush=True)
 
     _stamp_keys(done, keys)
+    total_target = sum(1 for s in segments if s.get("vi") and not _is_trivial_vi(s.get("vi")))
+    limit = max(TTS_LOST_MIN, int(total_target * TTS_LOST_RATIO))
+    if len(lost) > limit:
+        # Worker chết giữa chừng (OOM…) → không được ra video câm rồi đánh done.
+        for i in lost:
+            done.pop(i, None)       # không lưu silence giả vào tts.json → lần chạy lại sẽ đọc các câu này
+        ordered = [done[s["i"]] for s in segments if s["i"] in done]
+        tts_path.write_text(json.dumps(ordered, ensure_ascii=False), encoding="utf-8")
+        why = (f"TTS thiếu tiếng {len(lost)}/{total_target} câu (ngưỡng {limit}) — worker có thể đã lỗi/OOM; "
+               f"đã giữ {len(ordered)} câu tốt, chạy lại TTS để đọc phần thiếu")
+        print(f"[tts] LỖI: {why}", flush=True)
+        m.mark_failed(STAGE, why)
+        raise RuntimeError(why)
     ordered = [done[s["i"]] for s in segments if s["i"] in done]
     print(f"[tts] ghi tts.json ({len(ordered)} câu)...", flush=True)
     tts_path.write_text(json.dumps(ordered, ensure_ascii=False), encoding="utf-8")
