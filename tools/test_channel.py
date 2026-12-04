@@ -1055,7 +1055,7 @@ def wait_and_check_test_video(video_id: str, name: str, max_wait_sec: int = 150)
     # Giai đoạn 3: Kiểm tra playability qua check_block
     last_res = {"status": "unknown", "reason": "Chưa có kết quả"}
     for _ in range(5):
-        last_res = check_block.check_youtube_block(video_id)
+        last_res = _watch_check(video_id)   # qua cooldown robot 30 phút
         st = last_res.get("status")
         if st in ("clean", "blocked", "partially_blocked", "claim"):
             break
