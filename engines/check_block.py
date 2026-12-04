@@ -49,6 +49,16 @@ def extract_video_id(url_or_id: str) -> str:
     return m.group(1) if m else ""
 
 
+# 2026-12-04: YouTube chặn tải trang xem ẩn danh khi IP gọi nhiều («Đăng nhập để xác nhận bạn không phải là robot» /
+# «Sign in to confirm you're not a bot») → playabilityStatus LOGIN_REQUIRED. Đây KHÔNG phải kết quả về video: đánh dấu
+# bot_check=True để bên gọi hỏi YouTube API / hẹn kiểm lại thay vì ghi «unknown» (lượt test sau lại upload phim đó).
+_BOT_CHECK_RE = re.compile(r"robot|not a bot|confirm you.{0,3}re not|xác nhận bạn không phải", re.I)
+
+
+def is_bot_check(reason: str) -> bool:
+    return bool(_BOT_CHECK_RE.search(reason or ""))
+
+
 def check_youtube_block(url_or_id: str, timeout: int = 12) -> dict[str, Any]:
     """Kiểm tra video YouTube có bị Block hay dính bản quyền không (không cần cookie/đăng nhập).
     
@@ -238,6 +248,7 @@ def check_youtube_block(url_or_id: str, timeout: int = 12) -> dict[str, Any]:
                     "video_id": vid,
                     "url": watch_url,
                     "status": "unknown",
+                    "bot_check": is_bot_check(play_reason) or is_bot_check(subreason),
                     "reason": play_reason or "Yêu cầu đăng nhập hoặc giới hạn",
                     "title": title,
                     "author": author,

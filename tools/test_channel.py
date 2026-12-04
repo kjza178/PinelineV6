@@ -15,6 +15,7 @@ try:  # machine-config 11-11: key phụ thuộc máy (cổng/thư mục) — V5/
 except ImportError:  # pragma: no cover
     import machine as _machine  # type: ignore
 import json
+import re
 import os
 import sys
 import threading
@@ -1062,6 +1063,10 @@ def wait_and_check_test_video(video_id: str, name: str, max_wait_sec: int = 150)
             time.sleep(10)
             continue
         break
+    if last_res.get("bot_check"):                      # 2026-12-04: trang xem bị chặn bot → hỏi API
+        v = api_verdict(yt, video_id)
+        if v:
+            return v
 
     # Nếu check_block thấy clean, kiểm tra lại qua YouTube API 1 lần nữa để đảm bảo không bị sót partially_blocked
     if last_res.get("status") == "clean" and yt:
@@ -1085,6 +1090,50 @@ def wait_and_check_test_video(video_id: str, name: str, max_wait_sec: int = 150)
     return last_res
 
 
+# ─── 2026-12-04: trang xem bị YouTube hỏi «không phải robot» → hỏi YouTube API / hẹn kiểm lại ─────────────
+BOT_RECHECK_MIN = 15          # phút giữa hai lần kiểm lại khi bị hỏi robot
+BOT_RECHECK_MAX = 6           # quá số lần này mới chịu ghi «unknown»
+_BOT_TRY_RE = re.compile(r"lần (\d+)/\d+")
+
+
+def api_verdict(yt, video_id: str) -> dict[str, Any] | None:
+    """Kết luận từ YouTube Data API (token kênh test) khi trang xem không đọc được. None = API không kết luận được."""
+    if not yt:
+        return None
+    try:
+        res = yt.videos().list(part="status,processingDetails,contentDetails", id=video_id).execute()
+    except Exception as e:  # noqa: BLE001
+        print(f"[test_channel] api_verdict {video_id}: lỗi gọi API: {e}", flush=True)
+        return None
+    items = res.get("items") or []
+    if not items:
+        return None                                    # chưa thấy / đã xoá — không đoán
+    v_status = items[0].get("status") or {}
+    v_proc = items[0].get("processingDetails") or {}
+    reg = (items[0].get("contentDetails") or {}).get("regionRestriction") or {}
+    rej = v_status.get("rejectionReason")
+    if rej:
+        return {"status": "blocked", "reason": f"YouTube từ chối video: {rej} (theo API)"}
+    b_regs, a_regs = reg.get("blocked") or [], reg.get("allowed") or []
+    if b_regs:
+        if len(b_regs) >= 200:
+            return {"status": "blocked", "reason": f"YouTube Content ID chặn toàn cầu ({len(b_regs)} quốc gia, theo API)"}
+        return {"status": "partially_blocked", "reason": f"Bị chặn tại một số quốc gia: {', '.join(b_regs[:6])}... (theo API)"}
+    if a_regs:
+        return {"status": "partially_blocked", "reason": f"Chỉ xem được ở {len(a_regs)} quốc gia: {', '.join(a_regs[:6])}... (theo API)"}
+    proc_st = v_proc.get("processingStatus")
+    if proc_st in ("failed", "terminated") or v_status.get("uploadStatus") in ("failed", "rejected"):
+        return {"status": "failed", "reason": f"YouTube xử lý video thất bại: {proc_st or v_status.get('uploadStatus')}"}
+    if proc_st == "succeeded" or v_status.get("uploadStatus") == "processed":
+        return {"status": "clean", "reason": "Không bị chặn vùng / từ chối (theo YouTube API — trang xem bị YouTube hỏi «không phải robot»)"}
+    return {"status": "processing", "reason": f"YouTube đang xử lý ({proc_st or v_status.get('uploadStatus') or '?'})"}
+
+
+def _bot_try(reason: str) -> int:
+    m = _BOT_TRY_RE.search(reason or "")
+    return int(m.group(1)) if m else 0
+
+
 # ─── Kiểm tra lại sau 15 phút (Recheck Engine) ───────────────────────────
 
 def recheck_single(name: str) -> dict[str, Any]:
@@ -1102,6 +1151,21 @@ def recheck_single(name: str) -> dict[str, Any]:
     check_res = check_block.check_youtube_block(vid)
     st = check_res.get("status") or "unknown"
     reason = check_res.get("reason") or ""
+
+    if check_res.get("bot_check"):
+        # 2026-12-04: trang xem bị chặn bot — trước ghi thẳng «unknown» + xoá hẹn giờ → lượt test sau upload lại phim.
+        v = api_verdict(get_read_service(), vid)
+        if v and v["status"] != "processing":
+            st, reason = v["status"], v["reason"]
+        else:
+            n = _bot_try(rec.get("reason") or "") + 1
+            if n <= BOT_RECHECK_MAX:
+                nxt = _utc_now_plus_minutes(BOT_RECHECK_MIN)
+                why = f"YouTube hỏi «không phải robot» khi đọc trang video — hẹn kiểm lại sau {BOT_RECHECK_MIN} phút (lần {n}/{BOT_RECHECK_MAX})"
+                film_db.upsert_library_block(name=name, status="testing", reason=why, recheck_at=nxt)
+                return {"ok": True, "name": name, "status": "processing", "reason": why, "recheck_at": nxt, "video_id": vid}
+            reason = (f"Không kiểm được: YouTube chặn đọc trang video (robot) {BOT_RECHECK_MAX} lần và API không kết luận — "
+                      f"mở {check_res.get('url') or vid} xem tay")
 
     if st == "processing":
         # Video vẫn đang xử lý, hẹn lại 5 phút nữa

@@ -1,5 +1,10 @@
 # CHANGELOG — V6
 
+## 2026-12-04
+- **Recheck kênh test bị YouTube hỏi «không phải robot»** (docs/fixes/2026-12-04-recheck-bot-check.md): trước ghi «unknown» +
+  bỏ hẹn giờ → lượt test sau upload lại phim. Nay hỏi YouTube Data API (token kênh test); API không kết luận → hẹn lại 15
+  phút, tối đa 6 lần. `engines/check_block.py`, `tools/test_channel.py`, `agents/test_channel.py`. **Restart** :8806.
+
 ## 2026-12-03
 - **hv_auditor: dữ liệu Unihan + chữ giản thể** (docs/fixes/2026-12-03-hv-auditor-reorder.md, Bổ sung 3): thêm
   `data/unihan/kVietnamese.json` (T17) + `simp2trad.json` (OpenCC) — chữ giản thể thiếu âm mượn âm phồn thể (镇 = trấn);
