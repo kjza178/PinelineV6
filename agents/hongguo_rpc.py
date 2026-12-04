@@ -368,6 +368,30 @@ def _is_helper_cmdline(cmdline: list[str] | str | None) -> bool:
     return "mainkt" in low and "hongguowinui" in low.replace("/", "\\")
 
 
+def _reapable_foreign(cmdline, ppid: int, me: int) -> bool:
+    """Dọn máy (only_children=False) chỉ được giết helper CỦA instance này: con mình, hoặc mồ côi (cha đã chết).
+    Engine native phải mang đúng tên log của instance này — engine của V2/cây khác (log khác, cha còn sống) không đụng.
+    """
+    s = " ".join(cmdline) if isinstance(cmdline, (list, tuple)) else str(cmdline or "")
+    low = s.lower()
+    if "hongguo-engine" in low:
+        try:
+            own = native_log_path().name.lower()
+        except Exception as e:  # noqa: BLE001
+            print(f"[hongguo] không xác định được log của instance ({e}) → không dọn engine lạ", flush=True)
+            return False
+        if own not in low:
+            return False
+    if ppid == me:
+        return True
+    try:
+        import psutil  # noqa: PLC0415
+        return not (ppid and psutil.pid_exists(ppid))
+    except Exception as e:  # noqa: BLE001
+        print(f"[hongguo] kiểm cha pid={ppid} lỗi ({e}) → giữ nguyên", flush=True)
+        return False
+
+
 def reap_orphan_helpers(*, keep_pid: int | None = None, only_children: bool = True) -> int:
     """Kill MainKt Hongguo helper bị mất handle (leak). Không đụng helper của WinUI.exe.
 
@@ -396,6 +420,8 @@ def reap_orphan_helpers(*, keep_pid: int | None = None, only_children: bool = Tr
             if parent_name.lower() == "hongguowinui.exe":
                 continue
             if only_children and ppid != me:
+                continue
+            if not only_children and not _reapable_foreign(info.get("cmdline"), ppid, me):
                 continue
             p.terminate()
             try:

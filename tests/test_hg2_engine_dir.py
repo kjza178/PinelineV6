@@ -155,3 +155,21 @@ def test_native_data_override_and_prepended(tmp_path, monkeypatch):
     cmd = rpc._engine_cmd(e)
     assert cmd[cmd.index("--data") + 1] == str(tmp_path / "PData")
     assert Path(cmd[cmd.index("--log") + 1]).parent == tmp_path / "PData" / "logs"
+
+
+def test_reap_machine_wide_spares_other_instance_engine(monkeypatch):
+    """Dọn máy không được giết engine của V2/instance khác (log khác, cha còn sống)."""
+    import os
+    monkeypatch.setattr(rpc, "native_log_path",
+                        lambda: rpc.Path(r"C:\x\logs\engine-native-pineline-v6-8806.log"))
+    v2 = ["hongguo-engine.exe", "--log", r"C:\x\logs\engine-native-pineline.log"]
+    mine = ["hongguo-engine.exe", "--log", r"C:\x\logs\engine-native-pineline-v6-8806.log"]
+    me = os.getpid()
+    alive_parent = os.getppid()
+    assert not rpc._reapable_foreign(v2, alive_parent, me)
+    assert not rpc._reapable_foreign(v2, me, me)          # sai log → không đụng, dù là con
+    assert rpc._reapable_foreign(mine, me, me)
+    assert not rpc._reapable_foreign(mine, alive_parent, me)   # của instance mình nhưng cha khác còn sống
+    assert rpc._reapable_foreign(mine, 999_999_999, me)        # mồ côi thật
+    java_v2 = ["java", "-cp", r"C:\HongguoWinUI\x.jar", "MainKt"]
+    assert not rpc._reapable_foreign(java_v2, alive_parent, me)
