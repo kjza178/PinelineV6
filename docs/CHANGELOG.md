@@ -1,6 +1,9 @@
 # CHANGELOG — V6
 
 ## 2026-12-04
+- **Bảo mật — đợt 2** (docs/fixes/2026-12-04-codebase-review-batch1.md): kiểm Origin cho mọi route ghi; chặn path
+  traversal ở cổng + canva/poster/delete_local; `POST /api/settings` không ghi key chạy lệnh; key AI không gửi tới địa chỉ
+  lạ; escape HTML trang OAuth. **Restart** :8806 (+ sidecar). Trang web/script NGOÀI máy gửi POST (có Origin lạ) sẽ bị 403.
 - **Review toàn codebase — đợt 1, 8 lỗi** (docs/fixes/2026-12-04-codebase-review-batch1.md): Hongguo không còn giết engine
   của V2; render nhạc nền (sfx_lib) không crash; TTS lỗi hàng loạt → failed thay vì video câm; đổi model sang AI máy giữa
   job vẫn giới hạn luồng; watch không tự reset job đã bấm Dừng; sidecar bỏ importlib.reload; hybrid_fa align thật;

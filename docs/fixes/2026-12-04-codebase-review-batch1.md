@@ -24,3 +24,18 @@ ghi ở cuối. Mức kiểm: **cloud** (unit test) — chờ Windows/job thật
 ## Recheck
 - Cloud: Pass (các test trên + bộ đầy đủ).
 - Windows / job thật: chờ.
+
+## Đợt 2 — bảo mật (2026-12-04)
+
+| Lỗi | Sửa | Test |
+|---|---|---|
+| CSRF: chỉ `/api/*` kiểm Origin/Referer → `/films/delete`, `/config`, `/library/action`, `/canva/create`… lọt | Mọi POST/PUT/PATCH/DELETE đều kiểm | `test_app_integration.py::test_guard_blocks_cross_origin_writes_outside_api` |
+| Path traversal qua `{job_id}`/tên file ở >30 route | Cổng server chặn `..`, `\`, NUL trong path (đã giải mã %xx) → 400 | `test_guard_blocks_path_traversal` |
+| `POST /api/settings` ghi mọi key (MODEL_START_CMD, VIENEU_PY…) = chạy lệnh tuỳ ý | Từ chối key `*_CMD/_PY/_PYTHON/_EXE/_BIN/_ARGS/_SCRIPT/_SHELL`, `MODEL_START*`, `PYTHON*` (trả `rejected_keys`; sửa tay trong config) | `test_ai_models.py::test_settings_*` |
+| SSRF rò key: `ai/models`, `test-llm` gửi key đã lưu tới `base_url` tuỳ ý | Key đã lưu chỉ gửi tới đúng scheme+host+port đã lưu | `test_providers.py::test_list_models_never_sends_saved_key_to_foreign_base` |
+| `/canva/create` `thumb_filename` = đường dẫn → đọc file tuỳ ý; `fetch_poster` nhận đường dẫn | Chỉ lấy tên file / tên thư mục | `test_path_guards_b2.py` |
+| `library_action("delete_local")` tên `..` → xoá thư mục tuỳ ý | Chỉ thư mục con trực tiếp của thư viện | `test_path_guards_b2.py::test_child_dir_name` |
+| XSS ở trang OAuth callback (lỗi/tên kênh chèn thô) | `html.escape` (server + sidecar; JS Canva không nội suy msg) | `test_oauth_callback_escapes_error` |
+
+Chưa làm (đợt sau nếu cần): `csp: null` của Tauri + DOM XSS trong `films_ui.html`/`hongguo2.html`; OAuth `state` rỗng;
+`POST /api/v6/paths` cho trỏ thư mục engine tuỳ ý (đã có chặn CSRF ở cổng).
