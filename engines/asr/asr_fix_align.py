@@ -77,6 +77,11 @@ def step1_nano_fallback(
 
     # Chỉ sửa đúng monotonic_fix gốc — không cascade theo hàng đã đổi timing
     for i, r in enumerate(out):
+        if r.get("align") in ("nano_fallback", "nano_fallback_unmatched"):
+            # asr_align_nano_para (từ 2026-11) đã tự trả timing Nano và gắn tag mới → vẫn phải forced-align ở step2
+            # (trước chỉ lọc "monotonic_fix" → hybrid_fa luôn 0 cửa sổ).
+            fixed_idx.append(i)
+            continue
         if r.get("align") != "monotonic_fix":
             continue
         text = (r.get("text") or "").strip()
