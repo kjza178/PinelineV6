@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-12-04
+- **Review toàn codebase — đợt 1, 8 lỗi** (docs/fixes/2026-12-04-codebase-review-batch1.md): Hongguo không còn giết engine
+  của V2; render nhạc nền (sfx_lib) không crash; TTS lỗi hàng loạt → failed thay vì video câm; đổi model sang AI máy giữa
+  job vẫn giới hạn luồng; watch không tự reset job đã bấm Dừng; sidecar bỏ importlib.reload; hybrid_fa align thật;
+  WAV >4 GiB (RF64) + hết nguy cơ treo 99% khi encode audio. **Restart** :8806 (+ sidecar nếu chạy).
 - **Recheck kênh test bị YouTube hỏi «không phải robot»** (docs/fixes/2026-12-04-recheck-bot-check.md): trước ghi «unknown» +
   bỏ hẹn giờ → lượt test sau upload lại phim. Nay hỏi YouTube Data API (token kênh test); API không kết luận → hẹn lại 15
   phút, tối đa 6 lần. `engines/check_block.py`, `tools/test_channel.py`, `agents/test_channel.py`. **Restart** :8806.
