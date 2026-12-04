@@ -175,9 +175,11 @@ def diagnose_job(work_root: Path, job_id: str) -> dict:
             "stage": "job",
             "detail": "cờ .stop đang bật — job bị chặn không thể chạy tiếp",
         })
-        actions_safe.append({
+        # .stop = người dùng bấm Dừng → KHÔNG tự gỡ (watch chạy level=safe sẽ xoá bản dịch/TTS của job đã dừng).
+        # Chỉ đề xuất ở mức aggressive (cần người xác nhận).
+        actions_aggressive.append({
             "action": "reset_state",
-            "why": "gỡ cờ .stop và reset trạng thái dở dang để sẵn sàng chạy lại",
+            "why": "gỡ cờ .stop và reset trạng thái dở dang để sẵn sàng chạy lại (người dùng đã bấm Dừng — cần xác nhận)",
         })
 
     for s, st in stages.items():
@@ -307,6 +309,10 @@ def diagnose_job(work_root: Path, job_id: str) -> dict:
     except Exception as e:  # noqa: BLE001
         class_notes = [f"classifier lỗi: {e}"]
 
+    if (work / ".stop").is_file() and actions_safe:
+        # Người dùng đã bấm Dừng → mọi hành động tự động (watch level=safe) chuyển sang cần xác nhận.
+        actions_aggressive = actions_safe + actions_aggressive
+        actions_safe = []
     return {
         "ok": True,
         "job_id": job_id,

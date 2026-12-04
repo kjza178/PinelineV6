@@ -16,6 +16,7 @@ Cặp suy luận ghi work_dir/plan_inferred.json (KHÔNG vào glossary.json tr�
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -28,7 +29,13 @@ INFERRED = "plan_inferred.json"
 
 
 def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S")
+    # R1.4: cùng kiểu mốc thời gian với cả hệ (ISO UTC — core/timeutil.py), không còn giờ máy không múi giờ.
+    from core.timeutil import now_iso
+    return now_iso()
+
+
+class _PlanMissing(RuntimeError):
+    """R1.2: lập plan hỏng và SIMPLE_REQUIRE_PLAN=1 → không soát, park."""
 
 
 def _manifest_update(work_dir: Path, fn) -> bool:
@@ -60,7 +67,9 @@ def _write_outputs(work_dir: Path, rows: list[dict]) -> None:
     from core.fileio import atomic_write_json
     from engines.subs import split_bilingual_rows, sub_split_cfg, to_srt
     max_zh, max_vi, max_dur = sub_split_cfg()
-    display = split_bilingual_rows([dict(r) for r in rows], max_zh=max_zh, max_vi=max_vi, max_dur=max_dur)
+    # câu rác / lặp (vi «…», không lồng tiếng) không lên phụ đề
+    keep = [dict(r) for r in rows if not (r.get("junk") and (r.get("vi") or "").strip() == JUNK_VI)]
+    display = split_bilingual_rows(keep, max_zh=max_zh, max_vi=max_vi, max_dur=max_dur)
     atomic_write_json(work_dir / "script.display.json", display, fsync=False)
     (work_dir / "sub.vi.srt").write_text(to_srt(display, key="vi"), encoding="utf-8")
 
@@ -176,7 +185,7 @@ def _mark_junk(store: ScriptStore) -> int:
             continue
         zh = str(r.get("zh") or "")
         if not is_junk_text(zh):
-            if r.get("junk"):
+            if r.get("junk") and not r.get("dup"):     # câu lặp (dup) do _mark_dup quyết
                 for k in ("junk", "skip_tts"):
                     r.pop(k, None)
                 if (r.get("vi") or "").strip() == JUNK_VI:
@@ -198,6 +207,43 @@ def _mark_junk(store: ScriptStore) -> int:
     return n
 
 
+def _mark_dup(store: ScriptStore) -> int:
+    """2026-12-03: lưới an toàn cho câu ASR LẶP do vùng đệm (engines/asr/overlap_dedupe) — job ASR cũ / engine khác.
+    Câu là bản lặp của câu kề → như câu rác: vi «…», rv, junk, dup, skip_tts (giữ slot timeline, không TTS, không
+    phụ đề). Câu chưa soát có đầu trùng đuôi câu trước → cắt phần trùng khỏi zh rồi mới dịch. Câu manual giữ nguyên.
+    Tính lại mỗi lần chạy: câu từng bị đánh dup mà nay không còn lặp → gỡ cờ, dịch lại."""
+    from engines.asr.overlap_dedupe import find_repeats
+    rows = store.rows
+    res = find_repeats([{"start": r.get("start"), "end": r.get("end"), "zh": r.get("zh")} for r in rows], "zh",
+                       max_gap=0.6)
+    n = 0
+    for p, r in enumerate(rows):
+        if is_manual(r):
+            continue
+        if p in res["drop"]:
+            if r.get("dup") and (r.get("vi") or "").strip() == JUNK_VI:
+                continue
+            store.set_vi(r, JUNK_VI, "dup", f"câu ASR lặp ({res['why'].get(p)}) → không dịch, không lồng tiếng")
+            r.update(rv=1, junk=1, dup=1, skip_tts=1)
+            for k in ("s_flags", "fill_pending", "unreviewed_accepted"):
+                r.pop(k, None)
+            n += 1
+            continue
+        if r.get("dup"):
+            for k in ("dup", "junk", "skip_tts", "rv"):
+                r.pop(k, None)
+            store.set_vi(r, "", "dup", "không còn là câu lặp → dịch lại")
+        if p in res["trim"] and not r.get("rv"):
+            old = str(r.get("zh") or "")
+            r["zh"] = res["trim"][p]
+            store.note("dup", r.get("i"), f"cắt đầu trùng câu trước: {old} → {r['zh']}")
+            n += 1
+    if n:
+        store.write()
+        print(f"[simple] {n} câu ASR lặp (vùng đệm) → bỏ / cắt phần trùng", flush=True)
+    return n
+
+
 def _review_missing(store: ScriptStore, pv: PlanView, plan: dict, flags: dict, *, model, stop_check=None,
                     progress=None) -> tuple[dict | None, dict]:
     """Trước khi park: 1 lượt review CHỈ các câu còn chưa rv (lô nhỏ SIMPLE_MISSING_BATCH) → hậu kỳ + kiểm lại
@@ -211,13 +257,41 @@ def _review_missing(store: ScriptStore, pv: PlanView, plan: dict, flags: dict, *
     if got:
         post.apply(store, plan, got)
         done_i = {int(r["i"]) for r in got}
-        new_f = validate.validate(store.rows, pv, cfg.conf_min(), only=done_i)
+        new_f = validate.validate(store.rows, pv, cfg.conf_min(), only=done_i, lang=store.lang)
         flags = {i: f for i, f in flags.items() if i not in done_i}
         flags.update(new_f)
     info = {"n": len(left), "ok": len(got), "lots": st.get("lots", 0)}
     store.note("review_missing", None, f"lượt bổ sung câu chưa soát: {info}")
     store.write()
     return info, flags
+
+
+_CJK_CHARS = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uff0f\uff1a-\uff20]+")
+
+
+def _strip_residual_cjk(store: ScriptStore, flags: dict) -> list:
+    """Câu còn cờ cjk sau mọi lượt vá: gỡ chữ Hán (giữ phần Việt) nếu số câu ≤ ngưỡng; cờ cjk → cờ mềm cjk_stripped.
+    Trả danh sách i đã gỡ ([] khi tắt / vượt ngưỡng / không câu nào)."""
+    cjk_i = [i for i, fl in flags.items() if any(f.get("code") == "cjk" for f in fl)]
+    lim = cfg.cjk_strip_max(len(store.rows))
+    if not cjk_i or len(cjk_i) > lim:
+        return []
+    rows = store.by_i()
+    done = []
+    for i in cjk_i:
+        r = rows.get(i)
+        if not r:
+            continue
+        old = r.get("vi") or ""
+        new = re.sub(r"\s{2,}", " ", _CJK_CHARS.sub(" ", old)).strip(" ,，:：-")
+        if not new or not re.search(r"[A-Za-zÀ-ỹ]", new):
+            continue                                   # gỡ xong không còn chữ Việt → để cổng park như cũ
+        store.set_vi(r, new, "cjk_strip", f"gỡ chữ Hán sót sau vá: {old[:60]}")
+        r["cjk_stripped"] = 1
+        flags[i] = [f for f in flags[i] if f.get("code") != "cjk"] + [
+            {"code": "cjk_stripped", "why": f"đã gỡ chữ Hán sót — xem lại: {old[:60]}"}]
+        done.append(i)
+    return done
 
 
 def _accept_unreviewed(store: ScriptStore) -> tuple[list[int], int]:
@@ -257,6 +331,24 @@ def _brain_line(wd: Path, text: str) -> None:
         print(f"[simple] brain notify skip: {e}", flush=True)
 
 
+def _plan_for_lang(plan: dict | None, lang: str) -> dict | None:
+    """Bản plan dùng cho prompt theo ngôn ngữ đích: tiếng Anh bỏ xưng hô kiểu Việt."""
+    if lang != "en" or not isinstance(plan, dict):
+        return plan
+    import copy
+    p = copy.deepcopy(plan)
+    p["pronouns"] = []
+    p.pop("pronoun_notes", None)
+    sl = p.get("style_lock")
+    if isinstance(sl, dict):
+        sl.pop("default_register", None)
+        sl.pop("pronoun_policy", None)
+    for sc in p.get("scenes") or []:
+        if isinstance(sc, dict):
+            sc.pop("pronouns_in_scene", None)
+    return p
+
+
 def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = False, rereview: bool = False,
         progress=None, stop_check=None) -> dict:
     wd = Path(work_dir)
@@ -281,6 +373,7 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
             _set_stage(wd, cur_text=f"simple · {msg}"[:200])
 
     t0 = time.time()
+    stage_review._DEAD.clear()     # 2026-11-21: «model vừa hỏng» chỉ nhớ trong 1 lượt — lượt thử lại dò lại model chính
     _set_stage(wd, status="running", started_at=_now(), mode="simple", cur_text="simple · bắt đầu",
                n_total=len(segments))
     zh_rep = None
@@ -302,14 +395,32 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
     store.stutter_i = _asr_stutter_i(segments)
     _heal_zh_stutter(store)
     n_junk = _mark_junk(store)
+    n_junk += _mark_dup(store)
     store.note("start", None, f"simple run force={force} rereview={rereview} n_asr={len(segments)}")
+    # 2026-11-21: chạy lại sau lỗi / restart → nói rõ là LÀM TIẾP (câu đã soát giữ nguyên, chỉ gửi AI câu còn thiếu)
+    n_have = sum(1 for r in store.rows if r.get("rv") and not r.get("junk"))
+    if n_have and not (force or rereview):
+        prog(f"làm tiếp: đã dịch {n_have}/{len(store.rows)} câu, chỉ dịch {len(store.rows) - n_have} câu còn lại",
+             force_write=True)
     model = cfg.review_model(wd)
+    cfg.live_begin()
     try:
-        # 2) plan ∥ NMT
-        plan, dinfo = stage_draft.run(store, segments, target, force=force, progress=prog)
-        pv = PlanView(plan)
+        # 2) plan (V6 không dịch thô NMT — AI dịch thẳng ở bước soát)
+        from core import lang as _lang
+        plan, dinfo = stage_draft.run(store, segments, _lang.name(target), force=force, progress=prog)
+        plan_bad = stage_draft.plan_failed(plan)
+        if plan_bad:
+            dinfo["plan_failed"] = plan_bad
+            store.note("plan", None, f"lập plan hỏng: {plan_bad}")
+        if plan_bad and cfg.require_plan():
+            # R1.2: không soát khi chưa có bảng nhân vật — câu soát lúc này mang rv=1 và sẽ KHÔNG được soát lại
+            # bằng plan đúng ở lần sau. Giữ nháp NMT, park; lần chạy kế lập lại plan.
+            raise _PlanMissing(plan_bad)
+        # 2026-11-30: đích tiếng Anh → hồ sơ đưa vào prompt KHÔNG mang phần xưng hô kiểu Việt (bảng cặp, ghi chú,
+        # xưng hô theo cảnh, register) — kể cả khi bảng bộ / plan cũ còn các khoá đó. glossary.json giữ nguyên.
+        pv = PlanView(_plan_for_lang(plan, store.lang))
         extra: dict = {}           # thống kê cờ «next» — rỗng khi mọi cờ tắt (manifest y hệt trước)
-        if cfg.pair_rules():
+        if cfg.pair_rules() and store.lang != "en":
             from . import pair_rules
             added = pair_rules.fill(pv)
             extra["pair_rules"] = {"n_added": len(added)}
@@ -326,7 +437,13 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
         rstats = stage_review.run(store, pv, model=model, stop_check=stop_check, progress=prog,
                                   rereview=rereview or force,
                                   pair_sink=pair_raw if cfg.suggest_pairs() else None)
-        if cfg.pair_fill():
+        # R1.1: soát LẠI mà còn câu chưa soát lại được (lô lỗi) — các câu đó giữ bản cũ (rv=1 từ trước) nên cổng
+        # vẫn có thể done; phải nói thật ra ngoài thay vì «đủ bản dịch».
+        rereview_left = int(rstats.get("n_left") or 0) if (rereview and not force) else 0
+        if rereview_left:
+            rstats["rereview_left"] = rereview_left
+            store.note("review", None, f"soát lại CHƯA xong: {rereview_left}/{rstats.get('n_todo')} câu giữ bản cũ")
+        if cfg.pair_fill() and store.lang != "en":      # bổ sung cặp XƯNG HÔ — chỉ tiếng Việt
             from . import pair_fill
             pf = pair_fill.run(store.rows, pv, model=cfg.pair_fill_model(wd), conf_review=cfg.conf_min(),
                                min_n=cfg.pair_fill_min(), conf_min=cfg.pair_fill_conf(), stop_check=stop_check)
@@ -339,7 +456,7 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
             rstats.update(extra)
         # 4) hậu kỳ tất định + kiểm
         post.apply(store, plan)
-        flags = validate.validate(store.rows, pv, cfg.conf_min())
+        flags = validate.validate(store.rows, pv, cfg.conf_min(), lang=store.lang)
         store.write()
         prog(f"kiểm: {len(flags)} câu bị cờ", force_write=True)
         # 5) vá câu bị cờ (bỏ qua khi cloud chết hẳn: review không lô nào qua)
@@ -347,6 +464,35 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
         cloud_dead = rstats["n_todo"] > 0 and rstats["n_ok"] == 0
         if flags and not cloud_dead:
             flags, rlog = repair.run(store, pv, flags, model=model, stop_check=stop_check, progress=prog)
+            # port V5 fix 2026-11-20 (cjk-backup-repair): sau vá bằng model chính còn câu cờ CỨNG (sót chữ Hán / trống)
+            # → 1 lượt vá bằng model dự phòng (SIMPLE_FALLBACK_MODEL) thay vì để cổng park cả job vì 1 chữ Hán sót.
+            bmodel = cfg.fallback_model(model)
+            if flags and bmodel:
+                hard = {i: fl for i, fl in flags.items() if any((f.get("code") or "") in ("cjk", "empty") for f in fl)}
+                if hard:
+                    print(f"[simple] {len(hard)} câu cjk/empty sau vá {model} → vá lại bằng dự phòng {bmodel}", flush=True)
+                    soft = {i: fl for i, fl in flags.items() if i not in hard}
+                    try:
+                        hard_left, blog = repair.run(store, pv, hard, model=bmodel, stop_check=stop_check,
+                                                     progress=prog, rounds=1, pinned=True)
+                    except Exception as e_b:  # noqa: BLE001 — dự phòng lỗi thì giữ cờ cũ, cổng quyết như trước
+                        print(f"[simple] vá dự phòng {bmodel} lỗi: {type(e_b).__name__}: {e_b}", flush=True)
+                        if "stopped by user" in str(e_b):
+                            raise
+                        hard_left, blog = hard, []
+                    for e in blog:
+                        e["backup"] = bmodel
+                    rlog.extend(blog)
+                    flags = {**soft, **hard_left}
+                    rstats["repair_backup"] = {"model": bmodel, "n": len(hard), "left": len(hard_left),
+                                               "fixed": len(hard) - len(hard_left)}
+        # 5a) 2026-11-21: vẫn sót chữ Hán ở vài câu → gỡ chữ Hán, cho chạy tiếp (cờ mềm), không park cả job
+        stripped = _strip_residual_cjk(store, flags) if flags else []
+        if stripped:
+            rstats["cjk_stripped"] = {"n": len(stripped), "i": stripped[:50]}
+            store.note("cjk_strip", None, f"gỡ chữ Hán sót ở {len(stripped)} câu: {stripped[:30]}")
+            print(f"[simple] gỡ chữ Hán sót ở {len(stripped)} câu (sau vá) → chạy tiếp, xem lại ở Lời thoại: "
+                  f"{stripped[:20]}", flush=True)
         store.write()
         # 5b) fix 2026-11-13: còn câu chưa soát → 1 lượt review CHỈ các câu đó (lô nhỏ); rồi ≤ ngưỡng → nhận nháp
         miss_info = None
@@ -384,6 +530,20 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
             gap = 0
         g = gate.decide(n_rows=len(store.rows), n_asr=len(segments), coverage_gap=gap,
                         n_missing=store.n_missing(), n_unreviewed=store.n_unreviewed(), flags=flags)
+    except _PlanMissing as e:
+        store.write()
+        _write_outputs(wd, store.rows)
+        why = f"chưa lập được bảng nhân vật (plan): {e}"[:200]
+        g = {"status": "park", "reasons": [why], "n_rows": len(store.rows), "n_asr": len(segments),
+             "coverage_gap": 0, "n_missing": store.n_missing(), "n_unreviewed": store.n_unreviewed(),
+             "n_flagged": 0, "n_flag_soft": 0, "flag_limit": 0, "flags_by_kind": {}, "flagged_i": []}
+        store.note("gate", None, f"park: {why}")
+        _set_stage(wd, status="pending", n_missing=g["n_missing"], cur_text=f"soát dở — {why}"[:240], mode="simple",
+                   review_model=model, simple={"status": "park", "reasons": [why], "plan_failed": str(e)[:200],
+                                               "at": _now()})
+        print(f"[simple] cổng=park · {why}", flush=True)
+        return {"status": "park", "gate": g, "draft": dinfo, "review": {"n_todo": 0, "n_ok": 0, "n_left": 0},
+                "repair": [], "model": model, "t_total": round(time.time() - t0, 1), "script_path": str(store.path)}
     except Exception as e:  # noqa: BLE001
         store.write()
         stopped = "stopped by user" in str(e).lower()
@@ -405,6 +565,13 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
     if acc_txt:
         simple_info["unreviewed_accepted"] = accepted
         simple_info["accept_reason"] = acc_txt
+    rr_txt = ""
+    if rereview_left:
+        rr_txt = f" · SOÁT LẠI CHƯA XONG: {rereview_left} câu giữ bản cũ (cloud lỗi) — bấm Soát lại lần nữa"
+        simple_info["rereview_left"] = rereview_left
+        res["rereview_left"] = rereview_left
+    if plan_bad:
+        simple_info["plan_failed"] = plan_bad      # chỉ tới đây khi SIMPLE_REQUIRE_PLAN=0
     if g["status"] == "done":
         def fn_done(d):
             prev = dict((d.setdefault("stages", {})).get(STAGE) or {})
@@ -414,7 +581,7 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
                 "glossary_path": str(wd / "glossary.json"), "n_segments": len(store.rows), "n_missing": 0,
                 "model": f"simple:{model}", "mode": "simple", "reviewed": True, "review_model": model,
                 "progress": 100, "cur_text": f"simple · đủ bản dịch ({g['n_flagged']} cờ ≤ {g['flag_limit']})"
-                + (f" · nhận {len(accepted)} câu nháp chưa soát" if acc_txt else ""),
+                + (f" · nhận {len(accepted)} câu nháp chưa soát" if acc_txt else "") + rr_txt,
                 "simple": simple_info, "updated_at": time.time(),
             }
         _manifest_update(wd, fn_done)

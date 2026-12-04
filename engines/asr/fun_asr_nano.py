@@ -219,6 +219,56 @@ def _split_by_punct(text: str, char_ts: list) -> list[dict]:
     return [r for r in rows if r["text"]]
 
 
+
+def _is_oom(e: BaseException) -> bool:
+    name = type(e).__name__
+    msg = str(e).lower()
+    return "outofmemory" in name.lower() or "out of memory" in msg or "cuda error: out of memory" in msg
+
+
+def _free_cuda() -> None:
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception as e:  # noqa: BLE001
+        print(f"[fun_asr_nano] empty_cache lỗi: {e}", flush=True)
+
+
+def _max_failed_ratio() -> float:
+    try:
+        return max(0.0, float(os.environ.get("ASR_MAX_FAILED_RATIO", "0.02") or 0.02))
+    except ValueError:
+        return 0.02
+
+
+def _max_failed_sec() -> float:
+    """Review R6: sàn tuyệt đối (giây thoại) — tập ngắn 1–3 phút: 2% chỉ ~2 s → 1 đoạn lỗi đã làm hỏng cả ASR."""
+    try:
+        return max(0.0, float(os.environ.get("ASR_MAX_FAILED_SEC", "10") or 10))
+    except ValueError:
+        return 10.0
+
+
+def _call_retry(fn, what: str, retries: int = 1):
+    """C3 (2026-11-29): gọi model, lỗi thì thử lại (OOM → dọn VRAM trước). Hết lượt → ném lỗi ra ngoài
+    (trước: nuốt lỗi → mất câu mà ASR vẫn «xong»)."""
+    last = None
+    for attempt in range(retries + 1):
+        try:
+            return fn()
+        except TypeError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            last = e
+            oom = _is_oom(e)
+            print(f"[fun_asr_nano] {what} lỗi (lần {attempt + 1}/{retries + 1}"
+                  f"{', hết VRAM' if oom else ''}): {type(e).__name__}: {e}", flush=True)
+            if oom:
+                _free_cuda()
+    raise last  # type: ignore[misc]
+
+
 def _vad_ranges_chunked(
     vad_model,
     wav: Path,
@@ -263,8 +313,9 @@ def _vad_ranges_chunked(
                 pct = 10 + int(5 * (ci + 1) / max(n_chunks, 1))
                 on_progress(min(pct, 14), f"VAD chunk {ci+1}/{n_chunks}", 0, t1)
             try:
-                vad_res = vad_model.generate(
-                    input=[clip], fs=sr, **vad_kw,
+                vad_res = _call_retry(
+                    lambda: vad_model.generate(input=[clip], fs=sr, **vad_kw),
+                    f"VAD chunk @{t0:.0f}s",
                 )
             except TypeError:
                 # một số bản không nhận fs= trong generate
@@ -279,8 +330,8 @@ def _vad_ranges_chunked(
                     if tp:
                         Path(tp).unlink(missing_ok=True)
             except Exception as e:  # noqa: BLE001
-                print(f"[fun_asr_nano] VAD chunk fail @{t0:.0f}s: {e}", flush=True)
-                continue
+                # C3: mất 1 chunk VAD = mất ~8 phút thoại → không được «xong» với bản thiếu
+                raise RuntimeError(f"Fun-ASR-Nano: VAD lỗi ở {t0:.0f}-{t1:.0f}s: {e}") from e
             for st, en in parse_vad_ranges(vad_res, _ms_to_s):
                 # timestamp trong clip → absolute
                 abs_st, abs_en = st + t0, en + t0
@@ -331,6 +382,8 @@ def _vad_slice_asr(
     if not slices:
         return []
 
+    failed: list[tuple[float, float, str]] = []
+    speech_total = sum(max(0.0, sl["vad_end"] - sl["vad_start"]) for sl in slices) or 1.0
     with sf.SoundFile(str(wav), "r") as f:
         sr = int(f.samplerate)
         out: list[dict] = []
@@ -353,14 +406,22 @@ def _vad_slice_asr(
                 with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
                     tp = tmp.name
                 sf.write(tp, clip, sr)
-                res = asr_model.generate(
-                    input=tp,
-                    cache={},
-                    batch_size=1,
-                    language=language,
-                    itn=True,
+                _tp = tp
+                res = _call_retry(
+                    lambda: asr_model.generate(
+                        input=_tp, cache={}, batch_size=1, language=language, itn=True,
+                    ),
+                    f"ASR đoạn {i + 1}/{n} @{st:.1f}-{en:.1f}s",
                 )
-            except Exception:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
+                # C3: không nuốt im — ghi lại, quá ngưỡng thì cả bước ASR lỗi (không «xong» với bản thiếu câu)
+                failed.append((st, en, f"{type(e).__name__}: {e}"))
+                lost = sum(b - a for a, b, _ in failed)
+                if _is_oom(e) or lost > max(_max_failed_ratio() * speech_total, _max_failed_sec()):
+                    raise RuntimeError(
+                        f"Fun-ASR-Nano: {len(failed)} đoạn lỗi ({lost:.0f}s thoại / {speech_total:.0f}s"
+                        f"{', hết VRAM' if _is_oom(e) else ''}); lỗi cuối @{st:.0f}s: {e}"
+                    ) from e
                 continue
             finally:
                 if tp:
@@ -399,7 +460,24 @@ def _vad_slice_asr(
                 on_progress(min(pct, 95), f"ASR {i+1}/{n} · {len(out)} câu", len(out), en)
             if (i + 1) % 20 == 0 or i + 1 == n:
                 print(f"[fun_asr_nano] {i+1}/{n} · {len(out)} câu · @{en:.0f}s", flush=True)
+    if failed:
+        lost = sum(b - a for a, b, _ in failed)
+        print(f"[fun_asr_nano] CẢNH BÁO: {len(failed)} đoạn lỗi bị bỏ ({lost:.1f}s thoại, dưới ngưỡng "
+              f"{_max_failed_ratio():.0%}): " + "; ".join(f"@{a:.0f}s {m}" for a, _, m in failed[:5]), flush=True)
+    # 2026-12-03: chữ trong vùng đệm / chồng lấn bị nhận dạng 2 lần (cuối đoạn trước + đầu đoạn sau) — trên chỉ bỏ câu
+    # trùng Y HỆT; gỡ nốt dạng mảnh / gần giống / đuôi = đầu (engines/asr/overlap_dedupe).
+    from engines.asr.overlap_dedupe import dedupe_rows
+    out, _ = dedupe_rows(out, "text", label="[fun_asr_nano]")
     return out
+
+def audio_sig(wav: Path) -> list | None:
+    """Chữ ký audio.wav (cỡ, mtime_ns) — đổi nguồn / tách lại audio → khác chữ ký."""
+    try:
+        st = Path(wav).stat()
+        return [int(st.st_size), int(st.st_mtime_ns)]
+    except OSError:
+        return None
+
 
 def run_asr_nano(
     work_dir: str | Path,
@@ -569,6 +647,7 @@ def run_asr_nano(
             "status": "done", "engine": ENGINE, "model": MODEL_ID,
             "asr_path": str(asr_path), "srt_path": str(srt_path),
             "n_segments": len(rows), "language": "zh", "sidecar": tag,
+            "audio_sig": audio_sig(wav),          # C6: nano_fa chỉ dùng lại khi cùng audio
         }
         if prog_path is not None:
             prog_path.write_text(json.dumps({**result, "progress": 100,

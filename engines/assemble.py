@@ -33,6 +33,20 @@ import soundfile as sf
 NAIVE_MAX_SEC = 1800
 
 
+_SOXR_WARNED = False
+
+
+def _warn_no_soxr(e: BaseException, sr: int, target_sr: int) -> None:
+    """Báo MỘT lần / tiến trình: thiếu soxr → đổi tần số mẫu bằng nội suy tuyến tính (không lọc chống
+    răng cưa) — giọng nghe rè ở s/x/ch. Cài: pip install soxr (có trong requirements-main.txt)."""
+    global _SOXR_WARNED
+    if not _SOXR_WARNED:
+        _SOXR_WARNED = True
+        print(f"[assemble] CẢNH BÁO: không resample được bằng soxr ({type(e).__name__}: {e}) — "
+              f"{sr}→{target_sr} Hz dùng nội suy tuyến tính, giọng có thể rè. Cài: pip install soxr",
+              flush=True)
+
+
 def _read_mono(path: str, target_sr: int) -> np.ndarray:
     """Đọc 1 clip về mono float32 @ target_sr (bounded — chỉ 1 clip trong RAM)."""
     wav, sr = sf.read(path, dtype="float32", always_2d=False)
@@ -43,7 +57,8 @@ def _read_mono(path: str, target_sr: int) -> np.ndarray:
         try:
             import soxr                                   # resample chất lượng cao (chống rè/vỡ)
             wav = soxr.resample(wav, sr, target_sr, quality="VHQ").astype(np.float32)
-        except Exception:  # noqa: BLE001  (không có soxr -> nội suy tuyến tính tạm)
+        except Exception as e:  # noqa: BLE001  (không có soxr -> nội suy tuyến tính: RĂNG CƯA → rè âm xuýt)
+            _warn_no_soxr(e, sr, target_sr)
             n = int(round(len(wav) * target_sr / sr))
             wav = np.interp(np.linspace(0, len(wav) - 1, n, dtype=np.float64),
                             np.arange(len(wav)), wav).astype(np.float32)
@@ -58,12 +73,28 @@ def _read_mono(path: str, target_sr: int) -> np.ndarray:
     peak = float(np.max(np.abs(wav))) if len(wav) else 0.0
     if peak > 0.90:
         wav = (wav * (0.90 / peak)).astype(np.float32)
-    # micro-fade 6ms đầu/cuối mỗi clip chống bụp/tách ở ranh giới ghép câu
-    fade_n = min(int(target_sr * 0.006), len(wav) // 4)
-    if fade_n >= 4:
-        ramp = np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
-        wav[:fade_n] *= ramp
-        wav[-fade_n:] *= ramp[::-1]
+    return _edge_fades(wav, target_sr)
+
+
+def _edge_fades(wav: np.ndarray, sr: int) -> np.ndarray:
+    """Fade đầu/cuối clip chống bụp/tách ở ranh giới ghép câu. 6 ms khi clip đã tắt dần; đầu/đuôi CỤT (TTS dừng
+    giữa âm, hoặc câu runaway bị cắt trần) thì 6 ms vẫn nghe «tặc» → fade dài 25 ms (2026-12-02, đo V7.wav:
+    10 ms cuối còn biên độ 0.25)."""
+    n = len(wav)
+    if n < 16:
+        return wav
+    edge = max(1, int(sr * 0.003))
+    for head in (True, False):
+        seg = wav[:edge] if head else wav[-edge:]
+        abrupt = float(np.max(np.abs(seg))) > 0.05
+        f = min(int(sr * (0.025 if abrupt else 0.006)), n // 4)
+        if f < 4:
+            continue
+        ramp = np.linspace(0.0, 1.0, f, dtype=np.float32)
+        if head:
+            wav[:f] *= ramp
+        else:
+            wav[-f:] *= ramp[::-1]
     return wav
 
 
@@ -344,7 +375,7 @@ def assemble_fit(work_dir: str | Path, sr: int = 48000, max_speed: float | None 
             if truncated and len(wav):
                 # wav đã nén theo ratio → trần cũng phải chia ratio (khớp compute_fit_placements)
                 cut = dur / ratio if ratio > 1.001 else dur
-                wav = wav[: max(1, int(round(cut * sr)))]
+                wav = _edge_fades(wav[: max(1, int(round(cut * sr)))].copy(), sr)   # cắt trần → fade lại đuôi
 
             start_s = int(round(start * sr))
             if start_s < written:

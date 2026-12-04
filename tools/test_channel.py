@@ -2,7 +2,7 @@
 test_channel.py — Quản lý Kênh Phụ Test (Burner Channel) độc lập trong Pineline.
 
 Chức năng:
-- Đăng nhập Google OAuth Kênh Phụ / Gmail Test riêng (tách biệt hoàn toàn với kênh Sage Review).
+- Đăng nhập Google OAuth Kênh Phụ / Gmail Test riêng (tách biệt hoàn toàn với kênh chính).
 - Upload clip mẫu 90s ngầm trực tiếp qua YouTube API ở chế độ Unlisted.
 - Tự động chờ YouTube Content ID quét (Clean, Blocked, Claim nhạc).
 - Tự động xoá video test trên YouTube sau khi có kết quả để giữ kênh test sạch.
@@ -15,6 +15,7 @@ try:  # machine-config 11-11: key phụ thuộc máy (cổng/thư mục) — V5/
 except ImportError:  # pragma: no cover
     import machine as _machine  # type: ignore
 import json
+import re
 import os
 import sys
 import threading
@@ -152,7 +153,7 @@ def get_channel_limit_state() -> dict[str, Any]:
     return {"reached": False}
 
 
-def mark_channel_limit_reached(channel_title: str = "Sai Kira"):
+def mark_channel_limit_reached(channel_title: str = ""):
     """Đánh dấu Kênh YouTube chạm giới hạn upload hôm nay."""
     CHANNEL_LIMIT_FILE.write_text(json.dumps({
         "exhausted_date": _quota_day(),
@@ -245,7 +246,7 @@ def verify_all_projects_health(force: bool = False) -> dict[str, dict[str, Any]]
             yt = build("youtube", "v3", credentials=creds)
             res = yt.channels().list(mine=True, part="snippet").execute()
             items = res.get("items") or []
-            ch_title = items[0].get("snippet", {}).get("title", "") if items else "Sai Kira"
+            ch_title = items[0].get("snippet", {}).get("title", "") if items else ""
             ch_id = items[0].get("id", "") if items else ""
 
             email = cur.get("email") or ""
@@ -275,7 +276,7 @@ def verify_all_projects_health(force: bool = False) -> dict[str, dict[str, Any]]
             is_disabled = "accessnotconfigured" in err_s or "has not been used in project" in err_s
             health[pid] = {
                 "api_enabled": not is_disabled,
-                "channel_title": cur.get("channel_title") or "Sai Kira",
+                "channel_title": cur.get("channel_title") or "",
                 "channel_id": cur.get("channel_id") or "",
                 "email": cur.get("email") or "",
                 "enable_url": default_enable_url,
@@ -425,6 +426,7 @@ def list_projects() -> list[dict[str, Any]]:
             "api_enabled": api_enabled,
             "enable_url": enable_url,
             "channel_title": ch_title,
+            "channel_id": h.get("channel_id") or "",
             "email": ch_email,
         })
     return out
@@ -699,7 +701,7 @@ def get_available_service(project_id: str | None = None, *, force: bool = False)
 
     connected = [p for p in projs if p["connected"]]
     if not connected:
-        raise RuntimeError("Chưa có Project nào được đăng nhập. Vui lòng bấm '🔗 Đăng nhập Kênh Test'.")
+        raise RuntimeError("Chưa đăng nhập kênh test YouTube — Phim chờ làm → nút «Kênh test» (hoặc «Test BQ» ở một phim) → «Đăng nhập» (trang Phim cũ: '🔗 Đăng nhập Kênh Test').")
 
     if project_id:
         chosen = next((p for p in connected if p["id"] == project_id), None)
@@ -812,19 +814,45 @@ def get_youtube_service():
 
 # ─── Upload, Check Content ID & Tự động xoá ──────────────────────────────
 
+def _upload_order(preferred: str | None, skip: set[str]) -> list[dict[str, Any]]:
+    """2026-12-01: thứ tự kênh test để đăng. Kênh chọn trên UI (preferred) đứng đầu nhưng KHÔNG độc quyền: kênh đã dính
+    uploadLimitExceeded hôm nay (cờ upload_limit, kể cả kênh khác dùng chung channel_id) bị bỏ qua → đăng sang kênh tiếp
+    theo. Kênh còn cờ hết quota API xếp cuối (cờ có thể cũ). `skip` = project đã thử trong lượt này."""
+    projs = [p for p in list_projects() if p.get("connected") and p.get("api_enabled", True) and p["id"] not in skip]
+    limited = [p for p in list_projects() if p.get("exhausted_today") and p.get("exhausted_reason") == "upload_limit"]
+    limited_ids = {p["id"] for p in limited}
+    limited_ch = {p.get("channel_id") for p in limited if p.get("channel_id")}
+    ok = [p for p in projs if p["id"] not in limited_ids and not (p.get("channel_id") and p["channel_id"] in limited_ch)]
+    fresh = [p for p in ok if not p.get("exhausted_today")]
+    stale = [p for p in ok if p.get("exhausted_today")]
+    order = fresh + stale
+    order.sort(key=lambda p: 0 if preferred and p["id"] == preferred else 1)   # sort ổn định: preferred lên đầu
+    return order
+
+
+def _mark_upload_limit(proj_id: str) -> list[str]:
+    """Giới hạn upload là theo KÊNH YouTube → gắn cờ mọi project đăng nhập cùng kênh đó. Trả các project đã gắn."""
+    projs = list_projects()
+    me = next((p for p in projs if p["id"] == proj_id), {})
+    cid = me.get("channel_id") or ""
+    ids = [proj_id] + [p["id"] for p in projs if cid and p["id"] != proj_id and p.get("channel_id") == cid]
+    for pid in ids:
+        mark_project_exhausted(pid, reason="upload_limit")
+    return ids
+
+
 def upload_test_sample(
     name: str,
     sample_path: str,
     title_vi: str = "",
     project_id: str | None = None,
 ) -> dict[str, Any]:
-    """Upload clip mẫu 90s Unlisted. Có project_id → chỉ dùng account đó (không xoay vòng đốt cờ các acc khác)."""
+    """Upload clip mẫu 90s Unlisted. project_id = kênh ưu tiên (chọn trên UI): thử trước; kênh đó dính uploadLimitExceeded
+    / hết quota → chuyển sang kênh test kế tiếp (2026-12-01; trước: chỉ 1 kênh, thử lại kênh hết lượt mãi)."""
     p = Path(sample_path)
     if not p.is_file():
         return {"ok": False, "error": f"Không tìm thấy file mẫu: {sample_path}"}
 
-    exclusive = bool(project_id)
-    max_attempts = 1 if exclusive else 5
     if not title_vi:
         title_vi = _safe_resolve_title_vi(name)
 
@@ -844,11 +872,22 @@ def upload_test_sample(
     }
 
     tried: list[dict[str, str]] = []
-    for _ in range(max_attempts):
+    if not any(p.get("connected") for p in list_projects()):
+        return {"ok": False, "error": "Chưa đăng nhập kênh test YouTube — nút «Kênh test» → «Đăng nhập».", "tried": tried}
+    for _ in range(20):
+        order = _upload_order(project_id, {t["project_id"] for t in tried})
+        if not order:
+            break
+        proj_id = order[0]["id"]
+        if project_id and proj_id != project_id:
+            print(f"[upload-limit] kênh ưu tiên {project_id} không đăng được hôm nay → dùng {proj_id}", flush=True)
         try:
-            yt, proj_id = get_available_service(project_id=project_id, force=exclusive)
+            yt, proj_id = get_available_service(project_id=proj_id, force=True)
         except RuntimeError as e:
-            return {"ok": False, "error": str(e), "tried": tried}
+            print(f"[test_channel] bỏ qua {proj_id}: {e}", flush=True)
+            tried.append({"project_id": proj_id, "channel": order[0].get("channel_title") or order[0].get("name") or proj_id,
+                          "reason": "auth"})
+            continue
 
         try:
             media = MediaFileUpload(str(p), chunksize=256 * 1024 * 1024, resumable=True)
@@ -862,7 +901,8 @@ def upload_test_sample(
                 return {"ok": False, "error": "Upload không trả về video_id", "tried": tried}
 
             yt_url = f"https://youtu.be/{video_id}"
-            return {"ok": True, "video_id": video_id, "yt_url": yt_url, "title": title, "project_id": proj_id}
+            return {"ok": True, "video_id": video_id, "yt_url": yt_url, "title": title, "project_id": proj_id,
+                    "tried": tried}
 
         except Exception as e:
             err_str = str(e)
@@ -876,8 +916,9 @@ def upload_test_sample(
             except Exception:
                 ch_name = proj_id
             if kind == "upload_limit":
-                print(f"[upload-limit] Kenh cua Project {proj_id} da cham gioi han upload trong ngay (uploadLimitExceeded)! Dang chuyen sang Project tiep theo...", flush=True)
-                mark_project_exhausted(proj_id, reason="upload_limit")
+                same = _mark_upload_limit(proj_id)
+                print(f"[upload-limit] kênh «{ch_name}» ({', '.join(same)}) hết lượt đăng hôm nay (uploadLimitExceeded) "
+                      f"→ bỏ qua tới hết ngày, chuyển sang kênh test tiếp theo", flush=True)
                 tried.append({"project_id": proj_id, "channel": ch_name, "reason": "upload_limit"})
                 continue
             if "accessnotconfigured" in err_str.lower() or "has not been used in project" in err_str.lower():
@@ -889,6 +930,14 @@ def upload_test_sample(
                 print(f"[quota-pool] Project {proj_id} block={kind}: {err_str[:160]}", flush=True)
                 mark_project_exhausted(proj_id, reason=kind)
                 tried.append({"project_id": proj_id, "channel": ch_name, "reason": kind})
+                continue
+            low = err_str.lower()
+            if "403" in low and ("forbidden" in low or "insufficientpermissions" in low or "insufficient" in low):
+                # 2026-12-01: tài khoản đăng nhập không có quyền đăng lên kênh (chưa có kênh YouTube / chọn nhầm tài khoản
+                # cá nhân thay vì kênh thương hiệu / bỏ tick quyền YouTube / kênh bị khoá) → thử kênh test kế tiếp.
+                print(f"[test_channel] {proj_id} («{ch_name}») bị YouTube từ chối đăng (403 forbidden) → thử kênh tiếp theo",
+                      flush=True)
+                tried.append({"project_id": proj_id, "channel": ch_name, "reason": "forbidden"})
                 continue
             return {"ok": False, "error": f"Loi upload ({proj_id}): {e}", "tried": tried}
 
@@ -903,9 +952,23 @@ def upload_test_sample(
             "tried": tried,
             "error": (
                 f"YouTube uploadLimitExceeded — giới hạn SỐ VIDEO/ngày của kênh "
-                f"(không phải hạn mức API GCP). Đã thử: {names}."
+                f"(không phải hạn mức API GCP). Đã thử: {names}. Thêm kênh test khác (nút «Kênh test» → «Thêm kênh») "
+                f"hoặc chờ sang ngày (giờ Pacific)."
             ),
         }
+    if not tried:
+        if any(p.get("exhausted_reason") == "upload_limit" for p in list_projects() if p.get("exhausted_today")):
+            return {"ok": False, "channel_limit_reached": True, "limit_kind": "upload_limit", "tried": tried,
+                    "error": "Mọi kênh test đã hết lượt đăng hôm nay (uploadLimitExceeded) — thêm kênh khác "
+                             "(nút «Kênh test» → «Thêm kênh») hoặc chờ sang ngày (giờ Pacific)."}
+        return {"ok": False, "tried": tried,
+                "error": "Không có kênh test nào dùng được (chưa bật YouTube Data API v3 / chưa đăng nhập)."}
+    if not upload_hits and not api_hits:
+        why = {"forbidden": "YouTube từ chối quyền đăng (403) — tài khoản chưa có kênh YouTube, chọn nhầm tài khoản khi "
+                            "đăng nhập, hoặc bỏ tick quyền YouTube: bấm «Đăng nhập» lại kênh này",
+               "auth": "đăng nhập hỏng / hết hạn — bấm «Đăng nhập» lại", "api_disabled": "chưa bật YouTube Data API v3"}
+        return {"ok": False, "tried": tried, "error": "Không kênh test nào đăng được: " +
+                "; ".join(f"{t.get('channel')}: {why.get(t.get('reason'), t.get('reason'))}" for t in tried)}
     return {
         "ok": False,
         "channel_limit_reached": bool(upload_hits),
@@ -992,7 +1055,7 @@ def wait_and_check_test_video(video_id: str, name: str, max_wait_sec: int = 150)
     # Giai đoạn 3: Kiểm tra playability qua check_block
     last_res = {"status": "unknown", "reason": "Chưa có kết quả"}
     for _ in range(5):
-        last_res = check_block.check_youtube_block(video_id)
+        last_res = _watch_check(video_id)   # qua cooldown robot 30 phút
         st = last_res.get("status")
         if st in ("clean", "blocked", "partially_blocked", "claim"):
             break
@@ -1000,6 +1063,10 @@ def wait_and_check_test_video(video_id: str, name: str, max_wait_sec: int = 150)
             time.sleep(10)
             continue
         break
+    if last_res.get("bot_check"):                      # 2026-12-04: trang xem bị chặn bot → hỏi API
+        v = api_verdict(yt, video_id)
+        if v:
+            return v
 
     # Nếu check_block thấy clean, kiểm tra lại qua YouTube API 1 lần nữa để đảm bảo không bị sót partially_blocked
     if last_res.get("status") == "clean" and yt:
@@ -1023,6 +1090,67 @@ def wait_and_check_test_video(video_id: str, name: str, max_wait_sec: int = 150)
     return last_res
 
 
+# ─── 2026-12-04: trang xem bị YouTube hỏi «không phải robot» → hỏi YouTube API / hẹn kiểm lại ─────────────
+BOT_RECHECK_MIN = 15          # phút giữa hai lần kiểm lại khi bị hỏi robot
+BOT_RECHECK_MAX = 6           # quá số lần này mới chịu ghi «unknown»
+_BOT_TRY_RE = re.compile(r"lần (\d+)/\d+")
+# Bị hỏi robot 1 lần = IP đang bị YouTube để ý → các video sau trong cùng lượt (test hàng loạt) gần như chắc cũng bị hỏi,
+# đọc tiếp chỉ làm YouTube chặn lâu hơn. Nghỉ đọc trang xem BOT_COOLDOWN_SEC, trong lúc đó hỏi thẳng YouTube API.
+BOT_COOLDOWN_SEC = 30 * 60
+_BOT_COOLDOWN_UNTIL = [0.0]
+
+
+def _watch_check(vid: str) -> dict[str, Any]:
+    if time.time() < _BOT_COOLDOWN_UNTIL[0]:
+        left = int((_BOT_COOLDOWN_UNTIL[0] - time.time()) // 60) + 1
+        return {"status": "unknown", "bot_check": True, "url": f"https://www.youtube.com/watch?v={vid}",
+                "reason": f"Tạm nghỉ đọc trang YouTube ~{left} phút (vừa bị hỏi «không phải robot»)"}
+    res = check_block.check_youtube_block(vid)
+    if res.get("bot_check"):
+        _BOT_COOLDOWN_UNTIL[0] = time.time() + BOT_COOLDOWN_SEC
+        print(f"[test_channel] YouTube hỏi «không phải robot» — nghỉ đọc trang xem {BOT_COOLDOWN_SEC // 60} phút, "
+              f"dùng YouTube API", flush=True)
+    return res
+
+
+def api_verdict(yt, video_id: str) -> dict[str, Any] | None:
+    """Kết luận từ YouTube Data API (token kênh test) khi trang xem không đọc được. None = API không kết luận được."""
+    if not yt:
+        return None
+    try:
+        res = yt.videos().list(part="status,processingDetails,contentDetails", id=video_id).execute()
+    except Exception as e:  # noqa: BLE001
+        print(f"[test_channel] api_verdict {video_id}: lỗi gọi API: {e}", flush=True)
+        return None
+    items = res.get("items") or []
+    if not items:
+        return None                                    # chưa thấy / đã xoá — không đoán
+    v_status = items[0].get("status") or {}
+    v_proc = items[0].get("processingDetails") or {}
+    reg = (items[0].get("contentDetails") or {}).get("regionRestriction") or {}
+    rej = v_status.get("rejectionReason")
+    if rej:
+        return {"status": "blocked", "reason": f"YouTube từ chối video: {rej} (theo API)"}
+    b_regs, a_regs = reg.get("blocked") or [], reg.get("allowed") or []
+    if b_regs:
+        if len(b_regs) >= 200:
+            return {"status": "blocked", "reason": f"YouTube Content ID chặn toàn cầu ({len(b_regs)} quốc gia, theo API)"}
+        return {"status": "partially_blocked", "reason": f"Bị chặn tại một số quốc gia: {', '.join(b_regs[:6])}... (theo API)"}
+    if a_regs:
+        return {"status": "partially_blocked", "reason": f"Chỉ xem được ở {len(a_regs)} quốc gia: {', '.join(a_regs[:6])}... (theo API)"}
+    proc_st = v_proc.get("processingStatus")
+    if proc_st in ("failed", "terminated") or v_status.get("uploadStatus") in ("failed", "rejected"):
+        return {"status": "failed", "reason": f"YouTube xử lý video thất bại: {proc_st or v_status.get('uploadStatus')}"}
+    if proc_st == "succeeded" or v_status.get("uploadStatus") == "processed":
+        return {"status": "clean", "reason": "Không bị chặn vùng / từ chối (theo YouTube API — trang xem bị YouTube hỏi «không phải robot»)"}
+    return {"status": "processing", "reason": f"YouTube đang xử lý ({proc_st or v_status.get('uploadStatus') or '?'})"}
+
+
+def _bot_try(reason: str) -> int:
+    m = _BOT_TRY_RE.search(reason or "")
+    return int(m.group(1)) if m else 0
+
+
 # ─── Kiểm tra lại sau 15 phút (Recheck Engine) ───────────────────────────
 
 def recheck_single(name: str) -> dict[str, Any]:
@@ -1037,9 +1165,24 @@ def recheck_single(name: str) -> dict[str, Any]:
     if not vid:
         return {"ok": False, "error": f"Không có video_id để kiểm tra cho {name}"}
 
-    check_res = check_block.check_youtube_block(vid)
+    check_res = _watch_check(vid)
     st = check_res.get("status") or "unknown"
     reason = check_res.get("reason") or ""
+
+    if check_res.get("bot_check"):
+        # 2026-12-04: trang xem bị chặn bot — trước ghi thẳng «unknown» + xoá hẹn giờ → lượt test sau upload lại phim.
+        v = api_verdict(get_read_service(), vid)
+        if v and v["status"] != "processing":
+            st, reason = v["status"], v["reason"]
+        else:
+            n = _bot_try(rec.get("reason") or "") + 1
+            if n <= BOT_RECHECK_MAX:
+                nxt = _utc_now_plus_minutes(BOT_RECHECK_MIN)
+                why = f"YouTube hỏi «không phải robot» khi đọc trang video — hẹn kiểm lại sau {BOT_RECHECK_MIN} phút (lần {n}/{BOT_RECHECK_MAX})"
+                film_db.upsert_library_block(name=name, status="testing", reason=why, recheck_at=nxt)
+                return {"ok": True, "name": name, "status": "processing", "reason": why, "recheck_at": nxt, "video_id": vid}
+            reason = (f"Không kiểm được: YouTube chặn đọc trang video (robot) {BOT_RECHECK_MAX} lần và API không kết luận — "
+                      f"mở {check_res.get('url') or vid} xem tay")
 
     if st == "processing":
         # Video vẫn đang xử lý, hẹn lại 5 phút nữa
@@ -1134,6 +1277,29 @@ def check_and_process_pending_rechecks(force: bool = False) -> list[dict[str, An
 
 _recheck_thread: threading.Thread | None = None
 
+STUCK_TESTING_MIN = 20
+
+
+def heal_stuck_testing(max_age_min: float = STUCK_TESTING_MIN) -> list[str]:
+    """2026-12-01: «Đang test…» mà CHƯA có video test quá `max_age_min` phút (đăng hỏng / server restart giữa chừng) →
+    về «Chưa test» kèm lý do. Bỏ qua phim lượt test hàng loạt đang xử lý. Trả tên đã gỡ."""
+    from datetime import datetime, timedelta, timezone
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max_age_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    busy = BATCH_STATE.get("current_raw") if BATCH_STATE.get("running") else None
+    healed: list[str] = []
+    for rec in film_db.list_stuck_testing(cutoff):
+        nm = rec.get("name") or ""
+        if not nm or nm == busy:
+            continue
+        film_db.upsert_library_block(name=nm, status="unknown",
+                                     reason="Lần test trước bị gián đoạn trước khi đăng lên YouTube (chưa có video) — "
+                                            "bấm «Test BQ» để test lại")
+        healed.append(nm)
+    if healed:
+        print(f"[test-channel] gỡ {len(healed)} phim kẹt «đang test» (chưa có video): {healed[:5]}", flush=True)
+    return healed
+
+
 def start_recheck_daemon():
     """Khởi động daemon định kỳ kiểm tra các video đến hạn 5 phút."""
     global _recheck_thread
@@ -1142,6 +1308,10 @@ def start_recheck_daemon():
 
     def _loop():
         while True:
+            try:
+                heal_stuck_testing()
+            except Exception as e:  # noqa: BLE001
+                print(f"[recheck-daemon] gỡ phim kẹt «đang test» lỗi: {e}", flush=True)
             try:
                 check_and_process_pending_rechecks(force=False)
             except Exception as e:
@@ -1229,7 +1399,8 @@ def run_full_test_for_season(
             recheck_at="",
         )
         if auto_delete:
-            delete_test_video(video_id)
+            # 2026-12-01: KHÔNG xoá video test — cần giữ để kiểm lại Content ID sau 5 phút và tự xem từng video
+            print(f"[test-channel] {name}: bỏ qua yêu cầu xoá video test {video_id} (luôn giữ video test)", flush=True)
         return {
             "ok": True,
             "name": name,
@@ -1265,7 +1436,8 @@ def run_full_test_for_season(
     }
 
 
-def _batch_worker(names: list[str], auto_delete: bool, title_vi_map: dict[str, str] | None = None):
+def _batch_worker(names: list[str], auto_delete: bool, title_vi_map: dict[str, str] | None = None,
+                  project_id: str | None = None):
     global BATCH_STATE
     BATCH_STATE["running"] = True
     BATCH_STATE["cancel"] = False
@@ -1291,6 +1463,7 @@ def _batch_worker(names: list[str], auto_delete: bool, title_vi_map: dict[str, s
         display_name = f"[{t_vi}] {nm}" if (t_vi and t_vi.strip().lower() != nm.strip().lower()) else nm
         BATCH_STATE["current"] = i
         BATCH_STATE["current_name"] = display_name
+        BATCH_STATE["current_raw"] = nm
         BATCH_STATE["percent"] = int(((i - 1) / len(names)) * 100)
 
         # 1. Cắt clip 90s
@@ -1311,7 +1484,8 @@ def _batch_worker(names: list[str], auto_delete: bool, title_vi_map: dict[str, s
         print(f"[batch-test] {BATCH_STATE['step_text']}", flush=True)
 
         try:
-            up_res = upload_test_sample(nm, sample_path, title_vi=t_vi)
+            # port lỗi V2 11-21: test hàng loạt theo tài khoản đã chọn (trước xoay pool → dính tài khoản hết lượt)
+            up_res = upload_test_sample(nm, sample_path, title_vi=t_vi, project_id=project_id)
         except Exception as e:
             BATCH_STATE["errors"] += 1
             film_db.upsert_library_block(name=nm, title_vi=t_vi, status="failed", reason=f"Lỗi upload: {e}")
@@ -1393,10 +1567,11 @@ def stop_batch_test() -> dict[str, Any]:
     return {"ok": True, "stopped": True, "message": "Đã gửi lệnh dừng."}
 
 
-def start_batch_test(names: list[str] | None = None, limit: int = 500, auto_delete: bool = False, title_vi_map: dict[str, str] | None = None) -> dict[str, Any]:
+def start_batch_test(names: list[str] | None = None, limit: int = 500, auto_delete: bool = False, title_vi_map: dict[str, str] | None = None,
+                     project_id: str | None = None) -> dict[str, Any]:
     """Bắt đầu chạy Test All hàng loạt ngầm."""
     if not get_status().get("connected"):
-        return {"ok": False, "error": "Chưa kết nối Kênh Phụ Test. Vui lòng bấm '🔗 Đăng nhập Kênh Test'."}
+        return {"ok": False, "error": "Chưa đăng nhập kênh test YouTube — Phim chờ làm → nút «Kênh test» (hoặc «Test BQ» ở một phim) → «Đăng nhập» (trang Phim cũ: '🔗 Đăng nhập Kênh Test')."}
 
     if BATCH_STATE["running"]:
         return {"ok": False, "error": "Một tiến trình Test All đang chạy ngầm rồi."}
@@ -1405,7 +1580,7 @@ def start_batch_test(names: list[str] | None = None, limit: int = 500, auto_dele
         # Lấy các mùa chưa test trong D:\Lib
         tested = film_db.list_library_blocks()
         candidates = []
-        lib_root = lib_check.LIB_ROOT
+        lib_root = lib_check.lib_root()
         if lib_root.is_dir():
             for f in sorted(lib_root.iterdir(), key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True):
                 if f.is_dir():
@@ -1417,7 +1592,7 @@ def start_batch_test(names: list[str] | None = None, limit: int = 500, auto_dele
     if not names:
         return {"ok": True, "started": False, "message": "Không có phim nào chưa test trong thư viện."}
 
-    th = threading.Thread(target=_batch_worker, args=(names, auto_delete, title_vi_map), daemon=True)
+    th = threading.Thread(target=_batch_worker, args=(names, auto_delete, title_vi_map, project_id or None), daemon=True)
     th.start()
     return {"ok": True, "started": True, "total": len(names), "names": names}
 

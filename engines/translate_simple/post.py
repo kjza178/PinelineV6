@@ -55,9 +55,10 @@ def apply(store: ScriptStore, plan: dict | None, rows: list[dict] | None = None)
         vi = (r.get("vi") or "").strip()
         if not vi:
             continue
-        nv = T.normalize_vi_thousands(vi)
-        if store.set_vi(r, nv, "post", "chuẩn số"):
-            n += 1
+        if getattr(store, "lang", "vi") != "en":       # chuẩn số kiểu Việt («10 000») — tiếng Anh giữ «10,000»
+            nv = T.normalize_vi_thousands(vi)
+            if store.set_vi(r, nv, "post", "chuẩn số"):
+                n += 1
         if _zh_stutter(T, r, stutter_i):
             hv = heal_vi(T, r.get("vi") or "")
             if store.set_vi(r, hv, "post", "gỡ lặp"):

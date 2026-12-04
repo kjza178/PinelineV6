@@ -81,9 +81,9 @@ def test_hooks_from_title_and_sanitize():
         title_vi=title, story_moment="mine fight", badge_text="TRỌN BỘ THUYẾT MINH",
         hook_texts=["CỘNG ĐIỂM VÕ ĐẠO", "LÃO LỤC THÀNH THÁNH"],
     )
-    assert "INTEGRATED 3D LATIN TYPOGRAPHY" in prompt
-    assert "LAO LUC THANH THANH" in prompt  # không dấu — tránh AI vỡ chữ
-    assert "LÃO LỤC" not in prompt or "diacritic" in prompt.lower()
+    # 2026-11-27 (port V2 11-17): bỏ khoá «3D Latin không dấu / UE5» — giữ chữ Việt CÓ DẤU, chữ theo ảnh nền
+    assert "INTEGRATED 3D LATIN TYPOGRAPHY" not in prompt and "Unreal Engine" not in prompt
+    assert "LÃO LỤC THÀNH THÁNH" in prompt
     assert meta_studio.vi_to_image_latin("Võ Đạo Cộng Điểm") == "VO DAO CONG DIEM"
     assert meta_studio.pick_badge_text("TRỌN BỘ THUYẾT MINH") in ("NEW", "HOT")
     assert meta_studio.pick_badge_text("HOT") == "HOT"
@@ -108,7 +108,11 @@ def test_auto_publisher_no_fallback_thumb_on_ai_failure(tmp_path):
     mock_db_con = MagicMock()
     mock_db_con.__enter__.return_value = MagicMock()
 
-    with patch("agents.auto_publisher.load_config", return_value={"enabled": True, "privacy": "unlisted", "generate_ai_thumb": True}), \
+    # 2026-11-30: work/ + data/ của auto_publisher trỏ thư mục tạm — trước test ghi manifest vào work/ THẬT của repo,
+    # lần chạy sau thấy «đã đăng» (yt_uploads) → hỏng khi chạy riêng.
+    with patch("agents.auto_publisher.ROOT", tmp_path), \
+         patch("agents.auto_publisher.DATA_DIR", tmp_path / "data"), \
+         patch("agents.auto_publisher.load_config", return_value={"enabled": True, "privacy": "unlisted", "generate_ai_thumb": True}), \
          patch("agents.auto_publisher.film_db.get", return_value=row), \
          patch("agents.auto_publisher.film_db.query", return_value=[row]), \
          patch("agents.auto_publisher.film_db.sync_one"), \

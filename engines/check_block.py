@@ -49,6 +49,16 @@ def extract_video_id(url_or_id: str) -> str:
     return m.group(1) if m else ""
 
 
+# 2026-12-04: YouTube chặn tải trang xem ẩn danh khi IP gọi nhiều («Đăng nhập để xác nhận bạn không phải là robot» /
+# «Sign in to confirm you're not a bot») → playabilityStatus LOGIN_REQUIRED. Đây KHÔNG phải kết quả về video: đánh dấu
+# bot_check=True để bên gọi hỏi YouTube API / hẹn kiểm lại thay vì ghi «unknown» (lượt test sau lại upload phim đó).
+_BOT_CHECK_RE = re.compile(r"robot|not a bot|confirm you.{0,3}re not|xác nhận bạn không phải", re.I)
+
+
+def is_bot_check(reason: str) -> bool:
+    return bool(_BOT_CHECK_RE.search(reason or ""))
+
+
 def check_youtube_block(url_or_id: str, timeout: int = 12) -> dict[str, Any]:
     """Kiểm tra video YouTube có bị Block hay dính bản quyền không (không cần cookie/đăng nhập).
     
@@ -238,6 +248,7 @@ def check_youtube_block(url_or_id: str, timeout: int = 12) -> dict[str, Any]:
                     "video_id": vid,
                     "url": watch_url,
                     "status": "unknown",
+                    "bot_check": is_bot_check(play_reason) or is_bot_check(subreason),
                     "reason": play_reason or "Yêu cầu đăng nhập hoặc giới hạn",
                     "title": title,
                     "author": author,
@@ -348,3 +359,29 @@ def check_film_by_job(job_id: str) -> dict[str, Any]:
         "yt_url": yt_url,
         **res,
     }
+
+
+# fix 2026-11-29 (bughunt D7): route /films/check-block và /films/check-block-all gọi 2 hàm này nhưng chúng CHƯA TỪNG
+# tồn tại → nút «Kiểm» / «Kiểm bản quyền tất cả» luôn lỗi 500. Kết quả: list[{job_id, status, reason, …}].
+def check_jobs(job_ids: list[str]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for jid in [str(j).strip() for j in job_ids or [] if str(j).strip()]:
+        try:
+            r = check_film_by_job(jid)
+        except Exception as e:  # noqa: BLE001 — 1 phim lỗi không làm hỏng cả lượt
+            print(f"[check_block] {jid}: {e}", flush=True)
+            r = {"ok": False, "job_id": jid, "error": str(e)}
+        if not r.get("ok"):
+            r = {**r, "status": r.get("status") or "error", "reason": r.get("reason") or r.get("error") or ""}
+        out.append(r)
+    return out
+
+
+def check_all(limit: int = 500) -> list[dict[str, Any]]:
+    """Kiểm mọi phim đã đăng (có yt_url)."""
+    import core.film_db as film_db
+    with film_db._lock, film_db.connect() as con:
+        ids = [r[0] for r in con.execute(
+            "SELECT job_id FROM films WHERE yt_url IS NOT NULL AND yt_url != '' ORDER BY updated_at DESC LIMIT ?",
+            (int(limit),)).fetchall()]
+    return check_jobs(ids)

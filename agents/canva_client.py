@@ -28,6 +28,17 @@ CANVA_API_BASE = "https://api.canva.com/rest/v1"
 _PKCE_STORE: dict[str, dict] = {}
 
 
+def default_redirect_uri() -> str:
+    """F8 (2026-11-29): callback Canva về server của INSTANCE (http_routes/routes_uploader_settings /canva/callback).
+    Trước mặc định cứng http://127.0.0.1:8802 = sidecar V2 production."""
+    try:
+        from core.instance import server_base
+        return server_base().rstrip("/") + "/canva/callback"
+    except Exception as e:  # noqa: BLE001
+        print(f"[canva] không đọc được cổng instance: {e}", flush=True)
+        return ""
+
+
 def load_config() -> dict:
     if CONFIG_FILE.exists():
         try:
@@ -37,11 +48,12 @@ def load_config() -> dict:
     return {
         "client_id": os.getenv("CANVA_CLIENT_ID", "").strip(),
         "client_secret": os.getenv("CANVA_CLIENT_SECRET", "").strip(),
-        "redirect_uri": os.getenv("CANVA_REDIRECT_URI", "http://127.0.0.1:8802/canva/callback").strip(),
+        "redirect_uri": (os.getenv("CANVA_REDIRECT_URI") or default_redirect_uri()).strip(),
     }
 
 
-def save_config(client_id: str, client_secret: str, redirect_uri: str = "http://127.0.0.1:8802/canva/callback") -> None:
+def save_config(client_id: str, client_secret: str, redirect_uri: str = "") -> None:
+    redirect_uri = redirect_uri or default_redirect_uri()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     cfg = {
         "client_id": client_id.strip(),

@@ -68,9 +68,16 @@ CODE_FILES = ("server.py", "restart_server.py")
 # Cổng của cây khác (V2 8801/8802, V4 8804, V5 8805, Pineline 8800) dưới dạng URL hoặc mặc định chuỗi.
 PORT_PAT = re.compile(r"""(?:127\.0\.0\.1|localhost):88(?:0[0-5])\b|["']88(?:0[0-5])["']""")
 # Ngoại lệ có lý do (ghi trong docs/fixes/2026-11-11-f4-f5.md):
-ALLOW = {
-    "agents/canva_client.py",   # redirect_uri OAuth phải khớp app Canva đã đăng ký (env CANVA_REDIRECT_URI ghi đè)
-}
+ALLOW: set[str] = set()   # F8 (2026-11-29): canva_client hết cổng cứng (callback theo core.instance.server_base)
+
+
+def test_f8_canva_redirect_follows_instance(monkeypatch):
+    import agents.canva_client as cc
+    monkeypatch.delenv("CANVA_REDIRECT_URI", raising=False)
+    monkeypatch.setattr(cc, "CONFIG_FILE", ROOT / "khong_co_canva.json")
+    import core.instance as ci
+    monkeypatch.setattr(ci, "server_base", lambda: "http://127.0.0.1:8806")
+    assert cc.load_config()["redirect_uri"] == "http://127.0.0.1:8806/canva/callback"
 
 
 def _code_lines(p: Path) -> list[tuple[int, str]]:

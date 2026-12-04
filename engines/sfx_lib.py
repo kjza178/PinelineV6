@@ -413,7 +413,7 @@ def prepare(work_dir: Path, video: Path, total: float | None = None, force: bool
 
 def run_subprocess(work_dir: Path, video: Path, total: float, on_line=None) -> None:
     """Gọi prepare ở tiến trình con (nhả VRAM/RAM khi xong); on_line(dòng log) để cập nhật tiến độ."""
-    cmd = [sys.executable, "-u", str(ROOT / "sfx_lib.py"), str(work_dir), "--video", str(video),
+    cmd = [sys.executable, "-u", str(Path(__file__).resolve()), str(work_dir), "--video", str(video),
            "--total", f"{total:.3f}"]
     proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             encoding="utf-8", errors="replace", bufsize=1)

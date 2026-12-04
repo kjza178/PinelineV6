@@ -109,10 +109,18 @@ def test_scanner_skips_uploading_jobs(tmp_path, monkeypatch):
         ])
 
         published = []
-        monkeypatch.setattr(auto_publisher, "publish_job", lambda jid, **kw: (published.append(jid), {"ok": True})[1])
 
+        def fake_publish(jid, **kw):                     # như publish_job thật: xử lý xong thì gỡ bản ghi
+            published.append(jid)
+            auto_publisher._dequeue_job_record(jid, kw.get("account_id"))
+            return {"ok": True}
+        monkeypatch.setattr(auto_publisher, "publish_job", fake_publish)
+        monkeypatch.setattr(auto_publisher, "load_config", lambda: {"enabled": True})
+
+        # 2026-11-29 (bughunt D2): quét chỉ xếp hàng rồi giao luồng drain (giữ kênh/chế độ của từng bản ghi)
         count = auto_publisher._scan_and_publish_impl()
         assert count == 1
+        auto_publisher._drain_publish_queue_loop()      # conftest v5 tắt luồng nền → chạy drain đồng bộ
         assert published == ["job2"] # job1 bị bỏ qua hoàn toàn vì đang uploading!
     finally:
         auto_publisher.release_job_lock(fd, lp)

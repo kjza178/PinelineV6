@@ -174,7 +174,30 @@ def _name_missing(zh: str, vi: str, pv: PlanView) -> list[str]:
     return out
 
 
-def check_row(r: dict, pv: PlanView, conf_min: float) -> list[dict]:
+# Láy / nhắc lại tự nhiên trong tiếng Việt — không cờ.
+_VI_REDUP_OK = {
+    "từ", "dần", "thường", "mau", "nhanh", "đi", "khoan", "vâng", "dạ", "ừ", "ha", "hì", "hề", "hừ", "hả", "à", "ồ",
+    "ôi", "ui", "này", "kìa", "đây", "chậm", "rất", "đúng", "phải", "được", "không", "có", "thôi", "nào", "ai",
+    "gì", "sao", "đâu", "chạy", "cứu", "giết", "đánh", "tốt", "hay", "cảm", "ơn", "xin", "lỗi", "chờ", "đợi", "im",
+    "người", "ngày", "năm", "tháng", "đêm", "lần", "nhà", "nơi", "chỗ", "mỗi", "từng", "cái", "con",
+}
+_VI_DUP_RE = re.compile(r"(?<!\w)(\w{2,})\s+\1(?!\w)", re.I | re.U)
+
+
+def dup_word(vi: str, zh: str) -> str | None:
+    """2026-12-03: từ lặp liền nhau trong bản dịch («Cục Quỷ Quỷ» cho 镇鬼局) mà câu gốc KHÔNG lặp chữ nào → thường
+    là dịch sai thuật ngữ / tên. Trả cụm lặp hoặc None. Bỏ qua láy tự nhiên (_VI_REDUP_OK) và câu zh có lặp
+    (哈哈, 快走快走, 慢慢 → «từ từ»)."""
+    zc = re.sub(r"[\W_]", "", zh or "")
+    if re.search(r"(.)\1", zc) or re.search(r"(.{2,}).*\1", zc):
+        return None
+    for m in _VI_DUP_RE.finditer(nfc(vi or "")):
+        if m.group(1).lower() not in _VI_REDUP_OK:
+            return m.group(0)
+    return None
+
+
+def check_row(r: dict, pv: PlanView, conf_min: float, lang: str = "vi") -> list[dict]:
     """Trả list cờ {code, why} cho 1 hàng (manual / câu rác junk=1 → không cờ)."""
     if is_manual(r) or r.get("junk"):
         return []
@@ -184,6 +207,10 @@ def check_row(r: dict, pv: PlanView, conf_min: float) -> list[dict]:
     flags = []
     if has_cjk(vi):
         flags.append({"code": "cjk", "why": "vi còn chữ Hán"})
+    dw = dup_word(vi, r.get("zh") or "")
+    if dw:
+        flags.append({"code": "dupword", "why": f"từ lặp «{dw}» mà câu gốc không lặp — dịch sai thuật ngữ/tên? "
+                                                  f"(vd 镇鬼局 = Trấn Quỷ Cục, không phải «Cục Quỷ Quỷ»)"})
     if "s_conf" in r and r.get("s_conf") is None and r.get("rv"):
         conf = conf_min   # model không trả conf (review 2026-11-12) → vẫn kiểm nếu spk/to khớp cặp plan
     else:
@@ -191,7 +218,7 @@ def check_row(r: dict, pv: PlanView, conf_min: float) -> list[dict]:
             conf = float(r.get("s_conf") or 0)
         except (TypeError, ValueError):
             conf = 0.0
-    if conf >= conf_min:
+    if conf >= conf_min and lang != "en":          # xưng hô là luật tiếng Việt — tiếng Anh không kiểm
         pr = pv.pair(r.get("s_spk"), r.get("s_to"))
         if pr:
             bad = pronoun_violations(vi, pr["self"], pr["call"])
@@ -205,7 +232,8 @@ def check_row(r: dict, pv: PlanView, conf_min: float) -> list[dict]:
     return flags
 
 
-def validate(rows: list[dict], pv: PlanView, conf_min: float, *, only: set | None = None) -> dict[int, list[dict]]:
+def validate(rows: list[dict], pv: PlanView, conf_min: float, *, only: set | None = None,
+             lang: str = "vi") -> dict[int, list[dict]]:
     """Gắn row['s_flags'] (mã) và trả {i: [cờ]} cho các câu có cờ. only = chỉ kiểm các i này."""
     out: dict[int, list[dict]] = {}
     for r in rows:
@@ -215,7 +243,7 @@ def validate(rows: list[dict], pv: PlanView, conf_min: float, *, only: set | Non
             continue
         if only is not None and ii not in only:
             continue
-        fl = check_row(r, pv, conf_min)
+        fl = check_row(r, pv, conf_min, lang)
         if fl:
             r["s_flags"] = [f["code"] for f in fl]
             out[ii] = fl
