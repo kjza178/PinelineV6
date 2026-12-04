@@ -56,7 +56,9 @@ def test_api_verdict():
 
 @pytest.fixture
 def db(monkeypatch):
-    store = {"F": {"name": "F", "test_yt_id": "vid1", "status": "testing", "reason": ""}}
+    store = {"F": {"name": "F", "test_yt_id": "vid1", "status": "testing", "reason": ""},
+             "G": {"name": "G", "test_yt_id": "vid2", "status": "testing", "reason": ""}}
+    monkeypatch.setattr(tc, "_BOT_COOLDOWN_UNTIL", [0.0])
 
     def upsert(name, **kw):
         store[name].update({k: v for k, v in kw.items() if v is not None})
@@ -120,3 +122,18 @@ def test_check_youtube_block_flags_bot(monkeypatch):
     monkeypatch.setattr(cb.urllib.request, "urlopen", fake_open)
     r = cb.check_youtube_block("dQw4w9WgXcQ")
     assert r["status"] == "unknown" and r["bot_check"] is True
+
+
+def test_bot_cooldown_skips_watch_page_for_rest_of_batch(db, monkeypatch):
+    """Test hàng loạt: phim đầu bị hỏi robot → các phim sau KHÔNG đọc trang xem nữa (đỡ bị YouTube chặn lâu hơn), hỏi API."""
+    calls = []
+
+    def watch(v, **k):
+        calls.append(v)
+        return {"status": "unknown", "bot_check": True, "reason": BOT, "url": "u"}
+
+    monkeypatch.setattr(tc.check_block, "check_youtube_block", watch)
+    monkeypatch.setattr(tc, "get_read_service", lambda: _YT(_item()))
+    assert tc.recheck_single("F")["status"] == "clean"
+    assert tc.recheck_single("G")["status"] == "clean"
+    assert calls == ["vid1"]

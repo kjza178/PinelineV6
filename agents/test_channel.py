@@ -1094,6 +1094,23 @@ def wait_and_check_test_video(video_id: str, name: str, max_wait_sec: int = 150)
 BOT_RECHECK_MIN = 15          # phút giữa hai lần kiểm lại khi bị hỏi robot
 BOT_RECHECK_MAX = 6           # quá số lần này mới chịu ghi «unknown»
 _BOT_TRY_RE = re.compile(r"lần (\d+)/\d+")
+# Bị hỏi robot 1 lần = IP đang bị YouTube để ý → các video sau trong cùng lượt (test hàng loạt) gần như chắc cũng bị hỏi,
+# đọc tiếp chỉ làm YouTube chặn lâu hơn. Nghỉ đọc trang xem BOT_COOLDOWN_SEC, trong lúc đó hỏi thẳng YouTube API.
+BOT_COOLDOWN_SEC = 30 * 60
+_BOT_COOLDOWN_UNTIL = [0.0]
+
+
+def _watch_check(vid: str) -> dict[str, Any]:
+    if time.time() < _BOT_COOLDOWN_UNTIL[0]:
+        left = int((_BOT_COOLDOWN_UNTIL[0] - time.time()) // 60) + 1
+        return {"status": "unknown", "bot_check": True, "url": f"https://www.youtube.com/watch?v={vid}",
+                "reason": f"Tạm nghỉ đọc trang YouTube ~{left} phút (vừa bị hỏi «không phải robot»)"}
+    res = check_block.check_youtube_block(vid)
+    if res.get("bot_check"):
+        _BOT_COOLDOWN_UNTIL[0] = time.time() + BOT_COOLDOWN_SEC
+        print(f"[test_channel] YouTube hỏi «không phải robot» — nghỉ đọc trang xem {BOT_COOLDOWN_SEC // 60} phút, "
+              f"dùng YouTube API", flush=True)
+    return res
 
 
 def api_verdict(yt, video_id: str) -> dict[str, Any] | None:
@@ -1148,7 +1165,7 @@ def recheck_single(name: str) -> dict[str, Any]:
     if not vid:
         return {"ok": False, "error": f"Không có video_id để kiểm tra cho {name}"}
 
-    check_res = check_block.check_youtube_block(vid)
+    check_res = _watch_check(vid)
     st = check_res.get("status") or "unknown"
     reason = check_res.get("reason") or ""
 
