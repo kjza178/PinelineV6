@@ -6,10 +6,10 @@
 <title>Hongguo Downloader</title>
 <style>
 :root{
-  --bg:#161412; --bg2:#1a1714; --panel:#22201c; --raise:#2a2723;
+  --bg:#141210; --bg2:#181512; --panel:#22201c; --raise:#2a2723;
   --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.12);
   --text:#f4efe9; --muted:#9a9188; --accent:#e8a15a; --ok:#7dca8a; --bad:#e07a7a;
-  --pill:#2e2a26; --side:232px;
+  --pill:#2e2a26; --side:188px; --card-min:132px; --poster-ar:2/3;
   font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
 }
 *{box-sizing:border-box}
@@ -42,7 +42,7 @@ a{color:inherit;text-decoration:none}
   padding:10px 14px;border-radius:999px;text-align:left;font-size:14px;
 }
 .nav-btn:hover{background:rgba(255,255,255,.04);color:var(--text)}
-.nav-btn.active{background:rgba(255,255,255,.12);color:#fff;font-weight:600}
+.nav-btn.active{background:rgba(176,104,52,.32);color:#f6d7b4;font-weight:600}
 .nav-ico{width:18px;height:18px;opacity:.92;flex:0 0 auto}
 .side-gap{height:12px}
 .side-foot{margin-top:auto;padding:12px 8px 4px;border-top:1px solid var(--line)}
@@ -129,19 +129,20 @@ h1{margin:0;font-size:36px;font-weight:700;letter-spacing:-.03em}
 /* WinUI-like facet dropdown (không dùng native <select> — Win option nền trắng/chữ mờ) */
 .dd{position:relative;flex:0 0 auto}
 .dd-btn{
-  appearance:none;border:1px solid transparent;background:var(--pill);color:var(--muted);
-  border-radius:10px;padding:8px 30px 8px 12px;font-size:13px;cursor:pointer;
+  appearance:none;border:1px solid transparent;background:rgba(255,255,255,.06);color:#d9b08a;
+  border-radius:999px;padding:8px 28px 8px 14px;font-size:13px;cursor:pointer;
   max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+  background-image:linear-gradient(45deg,transparent 50%,#d9b08a 50%),linear-gradient(135deg,#d9b08a 50%,transparent 50%);
   background-position:calc(100% - 14px) 55%,calc(100% - 10px) 55%;
   background-size:4px 4px,4px 4px;background-repeat:no-repeat;
 }
-.dd-btn:hover{color:var(--text);background-color:rgba(255,255,255,.1)}
+.dd-btn:hover{color:#f0d2b4;background-color:rgba(255,255,255,.1)}
 .dd-btn.open{color:var(--text);outline:1px solid rgba(232,161,90,.45)}
 .dd-btn.active{
-  color:var(--accent);border-color:rgba(232,161,90,.55);
-  background-color:rgba(232,161,90,.12);
-  background-image:linear-gradient(45deg,transparent 50%,var(--accent) 50%),linear-gradient(135deg,var(--accent) 50%,transparent 50%);
+  color:#1a120c;border-color:transparent;
+  background-color:var(--accent);
+  background-image:linear-gradient(45deg,transparent 50%,#1a120c 50%),linear-gradient(135deg,#1a120c 50%,transparent 50%);
+  font-weight:650;
 }
 .dd-menu{
   display:none;position:absolute;top:calc(100% + 6px);left:0;z-index:60;
@@ -157,11 +158,12 @@ h1{margin:0;font-size:36px;font-weight:700;letter-spacing:-.03em}
 }
 .dd-item:hover{background:rgba(255,255,255,.08)}
 .dd-item.on{background:rgba(232,161,90,.18);color:var(--accent);font-weight:600}
-.dd-reset{
+.dd-reset,.orient-link{
   border:0;background:transparent;color:var(--accent);font-size:13px;
-  padding:8px 4px;cursor:pointer;white-space:nowrap;
+  padding:8px 4px;cursor:pointer;white-space:nowrap;font-weight:600;
 }
-.dd-reset:hover{text-decoration:underline}
+.dd-reset:hover,.orient-link:hover{text-decoration:underline}
+.head-actions{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:flex-end}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{
   border:0;background:var(--pill);color:var(--muted);
@@ -169,10 +171,15 @@ h1{margin:0;font-size:36px;font-weight:700;letter-spacing:-.03em}
 }
 .chip:hover{color:var(--text)}
 .chip.on{background:#fff;color:#1a1512;font-weight:650}
-.tabs{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 10px}
+.tabs{
+  display:flex;flex-wrap:nowrap;gap:2px;margin:2px 0 12px;
+  overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;
+}
+.tabs::-webkit-scrollbar{display:none}
 .tab{
   border:0;background:transparent;color:var(--muted);
-  padding:8px 12px;border-radius:999px;font-size:13px;font-weight:600;
+  padding:8px 14px;border-radius:999px;font-size:13px;font-weight:600;
+  white-space:nowrap;flex:0 0 auto;
 }
 .tab:hover{color:var(--text)}
 .tab.on{background:#fff;color:#1a1512}
@@ -218,28 +225,45 @@ h1{margin:0;font-size:36px;font-weight:700;letter-spacing:-.03em}
 
 .grid{
   display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(148px,1fr));
-  gap:20px 16px;
+  grid-template-columns:repeat(auto-fill,minmax(var(--card-min),1fr));
+  gap:18px 14px;
 }
-.card{cursor:pointer;display:flex;flex-direction:column;gap:8px}
+.grid.land{
+  --card-min:210px; --poster-ar:16/10;
+}
+.card{cursor:pointer;display:flex;flex-direction:column;gap:6px}
 .card:hover .poster{transform:translateY(-2px);box-shadow:0 12px 28px rgba(0,0,0,.45)}
 .poster{
-  position:relative;aspect-ratio:2/3;border-radius:12px;overflow:hidden;
+  position:relative;aspect-ratio:var(--poster-ar);border-radius:10px;overflow:hidden;
   background:#0e0c0a;box-shadow:0 6px 18px rgba(0,0,0,.35);
   transition:transform .15s ease, box-shadow .15s ease;
 }
 .poster img{width:100%;height:100%;object-fit:cover;display:block}
 .badge{
-  position:absolute;right:8px;bottom:8px;
-  background:rgba(255,255,255,.92);color:#1a1512;
-  font-size:11px;font-weight:650;padding:3px 8px;border-radius:8px;
+  position:absolute;right:7px;bottom:7px;
+  background:rgba(0,0,0,.72);color:#fff;
+  font-size:11px;font-weight:650;padding:3px 8px;border-radius:999px;
+  backdrop-filter:blur(4px);
 }
+.badge-new{
+  position:absolute;left:7px;bottom:7px;z-index:1;
+  background:var(--accent);color:#1a120c;
+  font-size:11px;font-weight:700;padding:3px 8px;border-radius:8px;
+}
+.badge-on{
+  position:absolute;left:0;top:10px;z-index:1;
+  background:var(--accent);color:#1a120c;
+  font-size:10px;font-weight:750;padding:3px 8px 3px 6px;
+  border-radius:0 8px 8px 0;
+}
+#browseGrid .tvi,#rankGrid .tvi,#newGrid .tvi{display:none}
 .rankn{
-  position:absolute;left:8px;top:8px;width:22px;height:22px;border-radius:50%;
+  position:absolute;left:8px;bottom:8px;width:22px;height:22px;border-radius:50%;
   background:#fff;color:#1a1512;font-size:11px;font-weight:700;
   display:flex;align-items:center;justify-content:center;
-  box-shadow:0 2px 8px rgba(0,0,0,.35);
+  box-shadow:0 2px 8px rgba(0,0,0,.35);z-index:1;
 }
+.rankn + .badge{right:7px}
 .tt{
   font-size:13px;font-weight:600;line-height:1.35;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
@@ -323,8 +347,35 @@ input.field,input[type=password]{
   border:0;border-radius:999px;padding:8px 12px;font-size:13px;font-weight:650;
   background:var(--pill);color:var(--muted);cursor:pointer;
 }
-.s-pill.on,.q-pill.on{background:var(--accent);color:#1a120c}
-.s-pill.soon{opacity:.55;cursor:default}
+.s-pill.on{background:var(--accent);color:#1a120c}
+.q-pill.on{
+  background:transparent;color:var(--accent);
+  box-shadow:inset 0 0 0 1.5px var(--accent);
+}
+.s-pill.soon{opacity:.55;cursor:default;border:1px dashed rgba(255,255,255,.28);background:transparent}
+.merge-bar{
+  display:none;align-items:center;gap:12px;flex-wrap:wrap;
+  margin:0 0 14px;padding:10px 12px;border-radius:12px;
+  background:rgba(255,255,255,.04);border:1px solid var(--line);
+}
+.merge-bar.on{display:flex}
+.merge-bar .mb-txt{flex:1;min-width:160px;font-size:13px;color:var(--text)}
+.merge-bar .mb-prog{flex:1;min-width:120px;height:4px;background:rgba(255,255,255,.08);border-radius:99px;overflow:hidden}
+.merge-bar .mb-prog>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#d9783a,#e8a15a)}
+.related-row{
+  display:flex;gap:12px;overflow-x:auto;padding:4px 2px 10px;
+  scrollbar-width:thin;
+}
+.related-row .card{flex:0 0 110px;width:110px}
+.detail-cast{font-size:13px;margin:8px 0 0;color:var(--muted)}
+.detail-cast b{color:var(--accent);font-weight:650}
+.detail-local{
+  display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  margin:14px 0 4px;padding:10px 12px;border-radius:12px;
+  background:rgba(255,255,255,.04);border:1px solid var(--line);font-size:13px;
+}
+.detail-local.on{display:flex}
+.detail-tools{display:flex;gap:4px;align-items:center}
 .ep-grid{
   display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));
   gap:8px;max-height:220px;overflow:auto;padding:4px 2px 8px;
@@ -340,9 +391,9 @@ body.light{
   --bg:#f3efe9; --bg2:#ebe6df; --panel:#fff; --raise:#f7f3ed;
   --line:rgba(0,0,0,.08); --text:#1c1814; --muted:#6e655c; --pill:#e7e1d8;
 }
-body.light .nav-btn.active{background:#fff;color:#1a1512;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+body.light .nav-btn.active{background:rgba(196,118,58,.22);color:#8a4a18;box-shadow:none}
 body.light .chip.on,body.light .tab.on{background:#1a1512;color:#fff}
-body.light .badge{background:rgba(0,0,0,.75);color:#fff}
+body.light .badge{background:rgba(0,0,0,.72);color:#fff}
 body.light .dd-btn{background:var(--pill);color:var(--muted)}
 body.light .dd-btn.active{color:#b86a20;border-color:rgba(184,106,32,.45);background:rgba(232,161,90,.16)}
 body.light .dd-menu{background:#fff;border-color:rgba(0,0,0,.12);box-shadow:0 12px 28px rgba(0,0,0,.18)}
@@ -439,7 +490,7 @@ body.light .detail-tags span{color:var(--text);background:rgba(0,0,0,.06);border
   display:none;place-items:center;z-index:2;
 }
 .lib-card.picked .check{display:grid}
-@media (max-width:900px){
+@media (max-width:720px){
   .side{width:72px;flex-basis:72px}
   .brand span,.nav-btn span,.disk-sub,.lic-row span:last-child,.ghost span{display:none}
   .nav-btn{justify-content:center;padding:12px}
@@ -456,7 +507,7 @@ body.light .detail-tags span{color:var(--text);background:rgba(0,0,0,.06);border
     </div>
     <span>Hongguo Downloader</span>
   </div>
-  <button class="nav-btn active" data-nav="browse"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M3 12a9 9 0 0 1 18 0 9 9 0 0 1-18 0z"/></svg><span>Browse</span></button>
+  <button class="nav-btn active" data-nav="browse" title="Browse · Discover"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M3 12a9 9 0 0 1 18 0 9 9 0 0 1-18 0z"/></svg><span>Browse</span></button>
   <button class="nav-btn" data-nav="ranking"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V10M12 19V5M20 19v-6"/></svg><span>Ranking</span></button>
   <button class="nav-btn" data-nav="new"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg><span>New</span></button>
   <button class="nav-btn" data-nav="link"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 14a5 5 0 0 1 0-7l1.5-1.5a5 5 0 1 1 7 7L17 14M14 10a5 5 0 0 1 0 7L12.5 18.5a5 5 0 0 1-7-7L7 10"/></svg><span>Link</span></button>
@@ -499,11 +550,13 @@ body.light .detail-tags span{color:var(--text);background:rgba(0,0,0,.06);border
     <section id="view-browse">
       <div class="head-row">
         <div><h1>Browse</h1></div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end">
-          <div class="filters" id="browseFilters"></div>
+        <div class="head-actions">
           <button type="button" class="dd-reset hidden" id="browseReset">Reset filters</button>
+          <button type="button" class="orient-link" id="browseOrient" title="Portrait / Landscape cover layout">Portrait</button>
         </div>
       </div>
+      <div class="tabs" id="homeChannels"></div>
+      <div class="filters" id="browseFilters" style="margin:0 0 14px"></div>
       <div class="grid" id="browseGrid"></div>
       <p class="muted" id="browseEmpty">Loading…</p>
       <div class="browse-sentinel idle" id="browseSentinel" aria-hidden="true"></div>
@@ -514,9 +567,11 @@ body.light .detail-tags span{color:var(--text);background:rgba(0,0,0,.06);border
         <div><h1>Ranking</h1></div>
         <div class="chips" id="rankCats"></div>
       </div>
+      <div class="tabs" id="rankGroups"></div>
       <div class="tabs" id="rankTabs"></div>
       <p class="sub" id="rankHint">Updated · leaderboards</p>
       <div class="grid" id="rankGrid"></div>
+      <div style="text-align:center;margin:18px 0"><button class="btn secondary hidden" id="rankMore">Xem thêm</button></div>
     </section>
 
     <section id="view-new" class="hidden">
@@ -528,6 +583,7 @@ body.light .detail-tags span{color:var(--text);background:rgba(0,0,0,.06);border
         <div class="chips" id="newDays"></div>
       </div>
       <div class="grid" id="newGrid"></div>
+      <div style="text-align:center;margin:18px 0"><button class="btn secondary hidden" id="newMore">Xem thêm</button></div>
     </section>
 
     <section id="view-link" class="hidden">
@@ -571,11 +627,16 @@ body.light .detail-tags span{color:var(--text);background:rgba(0,0,0,.06);border
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
             Open folder
           </button>
-          <button type="button" class="btn secondary hidden" id="btnLibDownloadNew" style="padding:8px 12px">Download new seasons</button>
+          <button type="button" class="btn hidden" id="btnLibDownloadNew" style="padding:8px 14px">⬇ Download all new seasons</button>
           <button type="button" class="btn secondary hidden" id="btnLibDelete" style="padding:8px 12px">Delete</button>
         </div>
       </div>
       <div class="chips" id="libFilters" style="margin-bottom:14px"></div>
+      <div class="merge-bar" id="libMergeBar">
+        <div class="mb-txt" id="libMergeTxt">Merging…</div>
+        <div class="mb-prog"><i id="libMergeProg"></i></div>
+        <button type="button" class="linkish" id="btnMergeStop">✕ Stop all</button>
+      </div>
       <div class="grid" id="libGrid"></div>
     </section>
 
@@ -677,7 +738,8 @@ body.light .detail-tags span{color:var(--text);background:rgba(0,0,0,.06);border
 <div class="drawer" id="drawer">
   <div class="sheet" role="dialog" aria-modal="true">
     <div class="sheet-body">
-      <div style="display:flex;justify-content:flex-end">
+      <div style="display:flex;justify-content:flex-end" class="detail-tools">
+        <button class="ghost" id="dCopyLink" title="Copy link">⧉</button>
         <button class="ghost" id="drawerClose" title="Close">✕</button>
       </div>
       <div class="detail-top">
@@ -689,6 +751,7 @@ body.light .detail-tags span{color:var(--text);background:rgba(0,0,0,.06);border
           <div class="detail-tags" id="dTags"></div>
           <div class="detail-intro" id="dIntro"></div>
           <div class="detail-intro-zh" id="dIntroZh"></div>
+          <div class="detail-cast" id="dCast"></div>
         </div>
       </div>
 
@@ -698,11 +761,12 @@ body.light .detail-tags span{color:var(--text);background:rgba(0,0,0,.06);border
       </div>
       <div class="season-row" id="dSeasons"></div>
 
-      <div class="sec-label"><span>Quality</span></div>
-      <div class="qual-row" id="dQualRow">
+      <div class="qual-row" id="dQualRow" style="margin-top:12px">
         <button type="button" class="play-pill" id="dPlay" title="Xem thử tập miễn phí"><span class="ico">▶</span> Play</button>
         <span class="qual-inline" id="dQuals"></span>
       </div>
+
+      <div class="detail-local" id="dLocal"><span id="dLocalTxt">On this PC</span><button type="button" class="linkish" id="dLocalClear">Remove from the line</button></div>
 
       <div class="sec-label">
         <span id="dEpLabel">Episodes</span>
@@ -713,12 +777,15 @@ body.light .detail-tags span{color:var(--text);background:rgba(0,0,0,.06);border
         </span>
       </div>
       <div class="ep-grid" id="dEps"></div>
+
+      <div class="sec-label"><span>More like this</span></div>
+      <div class="related-row" id="dRelated"></div>
     </div>
     <div class="sheet-foot">
-      <div class="path-line">📁 <code id="dPath">D:\Lib</code></div>
+      <div class="path-line">📁 <code id="dPath">D:\Lib</code> <button type="button" class="linkish" id="dChangePath">Change</button></div>
       <div class="row">
         <button class="btn secondary" id="dClose2">Cancel</button>
-        <button class="btn" id="dDownload">Download</button>
+        <button class="btn" id="dDownload">⬇ Download</button>
       </div>
     </div>
   </div>
@@ -729,12 +796,15 @@ body.light .detail-tags span{color:var(--text);background:rgba(0,0,0,.06);border
 const API = '';
 const state = {
   nav: 'browse',
+  rankGroup: 'featured',
   rankChart: 'ranklist_hot_sc',
   rankBoard: '',
   rankCharts: [],
   newDays: 7,
-  browseSelect: {},
+  homeChannel: 'live',          // catalog | recommend | live | motion | find | home_live | home_motion
+  browseSelect: { genre: 'short_play' },  // Live action mặc định (nhanh)
   browseFacets: [],
+  browseOrient: 'portrait',     // WinUI Portrait ↔ Landscape
   browseSessionId: '',
   browseNextOffset: 0,
   browseHasMore: false,
@@ -755,20 +825,48 @@ const state = {
 };
 
 const RANK_CHART_FALLBACK = [
-  ['ranklist_hot_sc','Recommended'],
+  ['ranklist_hot_sc','Top'],
   ['ranklist_hot_play_sc','Trending'],
-  ['ranklist_prestige','Top rated'],
-  ['comic_series_rank','Comic'],
   ['ranklist_new_rank_sc','New'],
-  ['ranklist_must_watch','Must-watch'],
-  ['ranklist_followed','Most saved'],
+  ['ranklist_subscribe','Most anticipated'],
   ['ranklist_hot_search_sc','Hot search'],
 ];
+/** WinUI Ranking: Featured / Live action / Comic / AI / Collections / Actors */
+const RANK_GROUPS = [
+  { id:'featured', label:'Featured', charts:[
+    'ranklist_hot_sc','ranklist_hot_play_sc','ranklist_new_rank_sc','ranklist_subscribe','ranklist_hot_search_sc',
+  ]},
+  { id:'live', label:'Live action', charts:[
+    'human_hot_sc','human_hot_play','human_new_rank','human_subscribe','human_hot_search',
+  ]},
+  { id:'comic', label:'Comic', charts:[
+    'comic_series_rank','comic_series_hot_play','comic_series_new_rank','comic_series_subscribe','comic_series_hot_search',
+  ]},
+  { id:'ai', label:'AI drama', charts:[
+    'ai_playlet_hot_sc','ai_playlet_hot_play','ai_playlet_new_rank','ai_playlet_subscribe','ai_playlet_hot_search',
+  ]},
+  { id:'collections', label:'Collections', charts:[
+    'series_album_hot_sc','series_album_new_rank',
+  ]},
+  { id:'actors', label:'Actors', charts:[
+    'ranklist_celebrity','character',
+  ]},
+];
 const NEW_DAY_OPTS = [7, 14, 30, 90];
-/** WinUI 2.x Browse facet order (feed.page selector panel). */
+/** Tab Discover giống app Hongguo 2 — nhãn EN + chú thích Trung (hover). */
+const HOME_CHANNELS = [
+  { id: 'catalog',     label: 'Catalog',     zh: '分类',       mode: 'catalog' },
+  { id: 'recommend',   label: 'For you',     zh: '推荐',       genre: 'recommend' },
+  { id: 'live',        label: 'Live action', zh: '真人剧',     genre: 'short_play' },
+  { id: 'motion',      label: 'Comic',       zh: '漫剧',       genre: 'comic_series' },
+  { id: 'find',        label: 'Discover',    zh: '找剧',       genre: 'ai_series' },
+  { id: 'home_live',   label: 'Live picks',  zh: '首页真人剧', genre: 'home_live' },
+  { id: 'home_motion', label: 'Comic picks', zh: '首页漫剧',   genre: 'home_motion' },
+];
+/** Facet Catalog (feed.panel) — khớp WinUI: Comic drama · … · Any status · Any time. */
 const BROWSE_FACET_ORDER = [
   'genre','category_dim_theme','category_dim_role','category_dim_epoch',
-  'sort','gender','online_time',
+  'sort','gender','creation_status','online_time',
 ];
 const BROWSE_EMPTY_FALLBACK = {
   genre: 'All genres',
@@ -777,7 +875,19 @@ const BROWSE_EMPTY_FALLBACK = {
   category_dim_epoch: 'Any background',
   sort: 'Recommended',
   gender: 'Everyone',
+  creation_status: 'Any status',
   online_time: 'Any time',
+  category_dim_art_style: 'Any style',
+};
+/** Tag ZH→EN (subset WinUI FilterText) — card meta dưới poster. */
+const TAG_EN = {
+  '古装':'Costume','奇幻':'Magic','都市':'Urban','玄幻':'Fantasy','悬疑':'Suspense',
+  '甜宠':'Sweet love','重生':'Rebirth','穿越':'Time travel','战神':'God of war',
+  '豪门':'Wealthy family','校园':'Campus','职场':'Workplace','仙侠':'Xianxia',
+  '武侠':'Wuxia','科幻':'Sci-fi','喜剧':'Comedy','动作':'Action','成长':'Growth',
+  '复仇':'Revenge','逆袭翻身':'Rise up','爽剧':'Feel-good','灵异':'Paranormal',
+  '宫斗':'Palace intrigue','现言':'Modern romance','古言':'Ancient romance',
+  '恋爱':'Romance','脑洞':'Whimsy','青春':'Youth','恐怖':'Horror','商战':'Business war',
 };
 
 function $(id){ return document.getElementById(id); }
@@ -834,10 +944,21 @@ async function licClear(){
   }
 }
 
+/** Bỏ chữ ký CDN hết hạn — cùng poster mỗi lần feed URL khác → trình duyệt/proxy miss cache. */
+function stableCoverSrc(c){
+  const s = String(c || '').trim();
+  if(!/^https?:/i.test(s)) return s;
+  try{
+    const u = new URL(s);
+    ['x-expires','x-signature','x-signature-version','x-signature-algorithm']
+      .forEach(k => u.searchParams.delete(k));
+    return u.toString();
+  }catch(_){ return s; }
+}
 function coverUrl(c, name){
   if(!c && name) return `/api/hg2/poster?name=${encodeURIComponent(name)}`;
   if(!c) return '';
-  if(/^https?:/i.test(c)) return `/api/hg2/img?url=${encodeURIComponent(c)}`;
+  if(/^https?:/i.test(c)) return `/api/hg2/img?url=${encodeURIComponent(stableCoverSrc(c))}`;
   if(/^file:/i.test(c) || /^[A-Za-z]:[\\/]/.test(c)){
     const nm = name || String(c).replace(/^file:/i,'').replace(/^.*[\\\/]/,'').replace(/[\\\/]?poster\.jpg$/i,'') || name;
     // local poster.jpg → /api/hg2/poster
@@ -856,16 +977,29 @@ function epsLabel(it){
   if(n!=null && n!=='') return `${n} eps`;
   return '';
 }
+function parseHeatNum(h){
+  if(h==null || h==='') return null;
+  if(typeof h === 'number' && Number.isFinite(h)) return h;
+  const s = String(h);
+  const wan = s.match(/([\d.]+)\s*万/);
+  if(wan) return Number(wan[1]) * 10000;
+  const n = Number(s.replace(/[^\d.]/g,''));
+  return Number.isFinite(n) ? n : null;
+}
 function heatLabel(it){
-  const h = it.heat ?? it.hot ?? it.collect ?? it.play_cnt;
-  if(h==null || h==='') return '';
-  const n = Number(h);
-  if(!Number.isFinite(n)) return String(h);
-  if(n >= 1000) return `${Math.round(n/1000)}K heat`;
+  const raw = it.heat ?? it.hot ?? it.collect ?? it.play_cnt;
+  const n = parseHeatNum(raw);
+  if(n==null) return raw ? String(raw) : '';
+  if(n >= 1e6) return `${(n/1e6).toFixed(1).replace(/\.0$/,'')}M heat`;
+  if(n >= 1e3) return `${Math.round(n/1e3)}K heat`;
   return `${n} heat`;
 }
 function genreLabel(it){
-  return (it.tags&&it.tags[0]) || it.remarks || it.genre || it.category || '';
+  if(it.tag_en) return it.tag_en;
+  const raw = (it.tags&&it.tags[0]) || it.genre || it.category || '';
+  if(!raw) return '';
+  const zh = String(raw).trim();
+  return TAG_EN[zh] || zh;
 }
 function cardHTML(it, opts={}){
   const zh = it.title || it.name || '—';
@@ -876,11 +1010,14 @@ function cardHTML(it, opts={}){
   const eps = epsLabel(it);
   const cov = coverUrl(it.cover || it.poster || '');
   const rank = opts.rank!=null ? `<span class="rankn">${opts.rank}</span>` : '';
+  const ongoing = (it.complete === false || it.ongoing === true)
+    ? `<span class="badge-on">Ongoing</span>` : '';
+  const showVi = !!opts.vi;
   return `<article class="card" data-id="${escapeHtml(String(sid))}" data-sid="${escapeHtml(String(sid))}" data-title-zh="${escapeHtml(zh)}">
-    <div class="poster">${rank}${cov?`<img loading="lazy" src="${cov}" alt=""/>`:''}
+    <div class="poster">${ongoing}${rank}${cov?`<img loading="lazy" src="${cov}" alt=""/>`:''}
       ${eps?`<span class="badge">${eps}</span>`:''}</div>
     <div class="tt">${escapeHtml(zh)}</div>
-    <div class="tvi"${vi?` title="${escapeHtml(vi)}"`:''}>${escapeHtml(vi)}</div>
+    ${showVi?`<div class="tvi"${vi?` title="${escapeHtml(vi)}"`:''}>${escapeHtml(vi)}</div>`:''}
     <div class="meta">${score!==''?`<span class="star">★</span> ${escapeHtml(String(score))}`:''}
       ${tag?`<span>${escapeHtml(String(tag))}</span>`:''}</div>
   </article>`;
@@ -1064,8 +1201,8 @@ function fmtDuration(sec){
   return `${m}m`;
 }
 function fmtHeat(h){
-  const n = Number(h);
-  if(!Number.isFinite(n)) return h ? String(h) : '';
+  const n = parseHeatNum(h);
+  if(n==null) return h ? String(h) : '';
   if(n >= 1e6) return (n/1e6).toFixed(1).replace(/\.0$/,'') + 'M heat';
   if(n >= 1e3) return Math.round(n/1e3) + 'K heat';
   return String(n);
@@ -1112,9 +1249,16 @@ function renderDetailChrome(){
   if(d.score!=null && d.score!=='') bits.push(`★ ${escapeHtml(String(d.score))}`);
   if(d.heat) bits.push(escapeHtml(fmtHeat(d.heat)));
   if(d.duration_sec) bits.push(escapeHtml(fmtDuration(d.duration_sec)));
+  const plays = d.play_cnt ?? d.plays ?? (d.raw && (d.raw.play_cnt || d.raw.plays));
+  const saves = d.collect_cnt ?? d.saves ?? (d.raw && (d.raw.collect_cnt || d.raw.collect));
+  if(plays) bits.push(escapeHtml(fmtHeat(plays).replace(/ heat$/,' plays')));
+  if(saves) bits.push(escapeHtml(fmtHeat(saves).replace(/ heat$/,' saves')));
   $('dMeta').innerHTML = bits.join(' · ');
   const tags = Array.isArray(d.tags) ? d.tags : [];
-  $('dTags').innerHTML = tags.map(t=>`<span>${escapeHtml(String(t))}</span>`).join('');
+  $('dTags').innerHTML = tags.slice(0,6).map(t=>{
+    const zh = String(t);
+    return `<span>${escapeHtml(TAG_EN[zh] || zh)}</span>`;
+  }).join('');
   const introZh = d.intro || '';
   const introVi = d.intro_vi || '';
   $('dIntro').textContent = introVi || introZh || '';
@@ -1125,12 +1269,20 @@ function renderDetailChrome(){
   if(!introVi && introZh && /[\u4e00-\u9fff]/.test(introZh)){
     applyIntroViDetail(sid, introZh);
   }
+  const cast = Array.isArray(d.cast) ? d.cast : [];
+  const castEl = $('dCast');
+  if(castEl){
+    const names = cast.map(c => typeof c === 'string' ? c : (c.name || c.title || '')).filter(Boolean);
+    castEl.innerHTML = names.length
+      ? `Starring: <b>${names.map(escapeHtml).join(' · ')}</b>`
+      : '';
+  }
   const folder = d.folderName || d.title || '';
   $('dPath').textContent = folder ? `${state.libRoot}\\${folder}` : state.libRoot;
 
   const relN = released.length;
   $('dSeasonLabel').textContent = seasons.length
-    ? `Seasons ${relN} released${upcoming?` · ${upcoming} coming soon`:''}`
+    ? `Seasons: ${relN} released${upcoming?` · ${upcoming} coming soon`:''}`
     : 'Seasons';
   $('dDownloadAll').textContent = relN > 1 ? `Download all ${relN} seasons` : 'Download season';
   $('dDownloadAll').style.display = relN ? '' : 'none';
@@ -1167,7 +1319,23 @@ function renderDetailChrome(){
   ).join('') || '<span class="muted">—</span>';
 
   const epCount = state.selectedEps.size || total || 0;
-  $('dDownload').textContent = epCount ? `Download ${epCount} episodes` : 'Download';
+  $('dDownload').textContent = epCount ? `⬇ Download ${epCount} episodes` : '⬇ Download';
+}
+
+async function loadDetailRelated(sid){
+  const box = $('dRelated');
+  if(!box) return;
+  box.innerHTML = '<span class="muted">Loading…</span>';
+  try{
+    const d = await jget(`/api/hg2/series/${encodeURIComponent(sid)}/related?limit=16`);
+    const rows = d.results || [];
+    box.innerHTML = rows.length
+      ? rows.map(it => cardHTML(it)).join('')
+      : '<span class="muted">No suggestions</span>';
+    bindCards(box);
+  }catch(_){
+    box.innerHTML = '<span class="muted">—</span>';
+  }
 }
 
 async function openDetail(sid){
@@ -1211,7 +1379,14 @@ async function openDetail(sid){
     const total = Number(d.episode_cnt) || (Array.isArray(d.episodes)?d.episodes.length:0) || 0;
     state.selectedEps = new Set(Array.from({length:total},(_,i)=>i+1));
     renderDetailChrome();
+    const loc = $('dLocal');
+    if(loc){
+      const waiting = !!(d.merge_waiting || d.waiting_merge);
+      loc.classList.toggle('on', waiting);
+      if(waiting) $('dLocalTxt').textContent = d.merge_status || 'Waiting to merge';
+    }
     $('drawer').classList.add('open');
+    loadDetailRelated(String(d.series_id || sid));
   }catch(e){ toast(e.message||'Detail failed'); }
 }
 
@@ -1274,20 +1449,52 @@ async function downloadAllSeasons(){
 function buildRankUI(){
   renderRankChrome();
   renderNewChrome();
+  renderHomeChannels();
   renderBrowseFilters();
+  applyBrowseOrient();
 }
 
+function currentRankGroup(){
+  return RANK_GROUPS.find(g => g.id === state.rankGroup) || RANK_GROUPS[0];
+}
 function currentRankChart(){
   const charts = state.rankCharts || [];
   return charts.find(c => c.id === state.rankChart) || charts[0] || null;
 }
+function rankChartsForGroup(){
+  const g = currentRankGroup();
+  const want = new Set(g.charts || []);
+  const fromApi = (state.rankCharts || []).filter(c => want.has(c.id));
+  if(fromApi.length){
+    return fromApi.map(c => [c.id, c.label || c.name || c.id]);
+  }
+  // fallback theo id nhóm (khi API chưa trả đủ chart)
+  return (g.charts || []).map(id => {
+    const hit = RANK_CHART_FALLBACK.find(x => x[0]===id);
+    return [id, hit ? hit[1] : id];
+  });
+}
 
 function renderRankChrome(){
-  const charts = (state.rankCharts && state.rankCharts.length)
-    ? state.rankCharts.map(c => [c.id, c.label || c.name || c.id])
-    : RANK_CHART_FALLBACK;
+  const groupsEl = $('rankGroups');
+  if(groupsEl){
+    groupsEl.innerHTML = RANK_GROUPS.map(g =>
+      `<button type="button" class="tab ${state.rankGroup===g.id?'on':''}" data-rank-group="${g.id}">${escapeHtml(g.label)}</button>`
+    ).join('');
+    groupsEl.onclick = (e)=>{
+      const t = e.target.closest('[data-rank-group]'); if(!t) return;
+      if(t.dataset.rankGroup === state.rankGroup) return;
+      state.rankGroup = t.dataset.rankGroup;
+      state.rankBoard = '';
+      const charts = rankChartsForGroup();
+      state.rankChart = charts[0] ? charts[0][0] : state.rankChart;
+      renderRankChrome();
+      loadRank();
+    };
+  }
+  const charts = rankChartsForGroup();
   if(!charts.some(([id]) => id === state.rankChart)){
-    state.rankChart = charts[0][0];
+    state.rankChart = charts[0] ? charts[0][0] : state.rankChart;
   }
   $('rankTabs').innerHTML = charts.map(([id,lab])=>
     `<button class="tab ${state.rankChart===id?'on':''}" data-chart="${escapeHtml(id)}">${escapeHtml(lab)}</button>`
@@ -1296,17 +1503,42 @@ function renderRankChrome(){
   const boards = (cur && cur.boards && cur.boards.length)
     ? cur.boards
     : [{id:'', label:'All', name:'总榜'}];
-  // board rỗng = All; nếu chart không có board (hot search) → ẩn chips
-  if(!cur || !(cur.boards||[]).length){
-    $('rankCats').innerHTML = '';
-  } else {
-    $('rankCats').innerHTML = boards.map(b=>{
-      const id = b.id || '';
-      const lab = b.label || b.name || 'All';
-      const on = (state.rankBoard||'') === id ? 'on' : '';
-      return `<button class="chip ${on}" data-board="${escapeHtml(id)}">${escapeHtml(lab)}</button>`;
-    }).join('');
+  // WinUI: All / Female / Male + Genre dropdown (các board còn lại)
+  const genderIds = new Set(['', 'all', 'female', 'male', 'gender_female', 'gender_male']);
+  const gender = [];
+  const genres = [];
+  for(const b of boards){
+    const id = String(b.id || '');
+    const lab = b.label || b.name || 'All';
+    const low = id.toLowerCase();
+    const isGender = !id || low==='all' || lab==='All' || /female|male|女频|男频|gender_/i.test(id+lab);
+    if(isGender && gender.length < 3) gender.push(b);
+    else genres.push(b);
   }
+  if(!gender.length) gender.push({id:'', label:'All'});
+  let html = gender.map(b=>{
+    const id = b.id || '';
+    const lab = b.label || b.name || 'All';
+    const on = (state.rankBoard||'') === id ? 'on' : '';
+    return `<button class="chip ${on}" data-board="${escapeHtml(id)}">${escapeHtml(lab)}</button>`;
+  }).join('');
+  if(genres.length){
+    const curG = genres.find(b => String(b.id||'') === String(state.rankBoard||''));
+    const gLab = curG ? (curG.label || curG.name) : 'Genre';
+    const onG = curG ? 'on' : '';
+    html += `<div class="dd" id="rankGenreDd">
+      <button type="button" class="dd-btn ${onG}" data-facet-toggle="rank-genre">${escapeHtml(gLab)}</button>
+      <div class="dd-menu" role="listbox">
+        ${genres.map(b=>{
+          const id = b.id || '';
+          const lab = b.label || b.name || id;
+          const on = String(state.rankBoard||'') === id ? 'on' : '';
+          return `<button type="button" class="dd-item ${on}" data-board="${escapeHtml(id)}">${escapeHtml(lab)}</button>`;
+        }).join('')}
+      </div>
+    </div>`;
+  }
+  $('rankCats').innerHTML = html;
   $('rankTabs').onclick = (e)=>{
     const t=e.target.closest('[data-chart]'); if(!t) return;
     state.rankChart = t.dataset.chart;
@@ -1315,10 +1547,19 @@ function renderRankChrome(){
     loadRank();
   };
   $('rankCats').onclick = (e)=>{
-    const c=e.target.closest('[data-board]'); if(!c) return;
-    state.rankBoard = c.dataset.board || '';
-    renderRankChrome();
-    loadRank();
+    const item = e.target.closest('.dd-item[data-board], .chip[data-board]');
+    if(item){
+      state.rankBoard = item.dataset.board || '';
+      renderRankChrome();
+      loadRank();
+      return;
+    }
+    const tog = e.target.closest('[data-facet-toggle="rank-genre"]');
+    if(!tog) return;
+    const dd = tog.closest('.dd');
+    const was = dd.classList.contains('open');
+    document.querySelectorAll('#rankCats .dd.open').forEach(el => el.classList.remove('open'));
+    if(!was) dd.classList.add('open');
   };
 }
 
@@ -1332,6 +1573,45 @@ function renderNewChrome(){
     state.newDays = +c.dataset.days;
     renderNewChrome();
     loadNew();
+  };
+}
+
+function homeChannelMeta(id){
+  return HOME_CHANNELS.find(c => c.id === id) || HOME_CHANNELS.find(c => c.id === 'live') || HOME_CHANNELS[0];
+}
+
+function isCatalogTab(){
+  return (homeChannelMeta(state.homeChannel).mode === 'catalog');
+}
+
+function setHomeChannel(id, {reload=true}={}){
+  const prev = state.homeChannel;
+  const ch = homeChannelMeta(id);
+  state.homeChannel = ch.id;
+  state.browseSessionId = '';
+  if(ch.mode === 'catalog'){
+    if(prev !== 'catalog') state.browseSelect = {};  // vào Catalog mới → All
+  } else {
+    state.browseSelect = ch.genre ? { genre: ch.genre } : {};
+  }
+  renderHomeChannels();
+  renderBrowseFilters();
+  if(reload) loadBrowse({reset:true});
+}
+
+function renderHomeChannels(){
+  const el = $('homeChannels');
+  if(!el) return;
+  el.innerHTML = HOME_CHANNELS.map(c => {
+    const on = state.homeChannel === c.id ? 'on' : '';
+    const title = `${c.label} · ${c.zh}`;
+    return `<button type="button" class="tab ${on}" data-home-ch="${escapeHtml(c.id)}" title="${escapeHtml(title)}">${escapeHtml(c.label)}</button>`;
+  }).join('');
+  el.onclick = (e)=>{
+    const t = e.target.closest('[data-home-ch]');
+    if(!t) return;
+    if(t.dataset.homeCh === state.homeChannel) return;
+    setHomeChannel(t.dataset.homeCh);
   };
 }
 
@@ -1359,12 +1639,29 @@ function closeBrowseDropdowns(){
   });
 }
 
+function applyBrowseOrient(){
+  const grid = $('browseGrid');
+  const btn = $('browseOrient');
+  const land = state.browseOrient === 'landscape';
+  if(grid) grid.classList.toggle('land', land);
+  if(btn) btn.textContent = land ? 'Landscape' : 'Portrait';
+}
+
 function renderBrowseFilters(){
-  const rows = browseFacetRows();
-  const hasSel = Object.keys(state.browseSelect||{}).length > 0;
+  const wrap = $('browseFilters');
   const reset = $('browseReset');
+  if(!wrap) return;
+  if(!isCatalogTab()){
+    wrap.innerHTML = '';
+    wrap.style.display = 'none';
+    if(reset) reset.classList.add('hidden');
+    return;
+  }
+  wrap.style.display = '';
+  const rows = browseFacetRows();
+  const hasSel = Object.keys(state.browseSelect||{}).some(k => state.browseSelect[k]);
   if(reset) reset.classList.toggle('hidden', !hasSel);
-  $('browseFilters').innerHTML = rows.map(row => {
+  wrap.innerHTML = rows.map(row => {
     const cur = state.browseSelect[row.type] || '';
     const emptyLab = row.empty_label || BROWSE_EMPTY_FALLBACK[row.type] || row.type;
     const btnLab = browseFacetLabel(row, cur);
@@ -1380,7 +1677,7 @@ function renderBrowseFilters(){
       <div class="dd-menu" role="listbox">${menu}</div>
     </div>`;
   }).join('');
-  $('browseFilters').onclick = (e)=>{
+  wrap.onclick = (e)=>{
     const item = e.target.closest('.dd-item[data-facet]');
     if(item){
       const typ = item.dataset.facet;
@@ -1389,6 +1686,7 @@ function renderBrowseFilters(){
       else delete state.browseSelect[typ];
       state.browseSessionId = '';
       closeBrowseDropdowns();
+      renderBrowseFilters();
       loadBrowse({reset:true});
       return;
     }
@@ -1406,13 +1704,23 @@ function renderBrowseFilters(){
 
 document.addEventListener('click', (e)=>{
   if(!e.target.closest('#browseFilters')) closeBrowseDropdowns();
+  if(!e.target.closest('#rankCats')){
+    document.querySelectorAll('#rankCats .dd.open').forEach(el => el.classList.remove('open'));
+  }
 });
 if($('browseReset')){
   $('browseReset').onclick = ()=>{
     state.browseSelect = {};
     state.browseSessionId = '';
     closeBrowseDropdowns();
+    renderBrowseFilters();
     loadBrowse({reset:true});
+  };
+}
+if($('browseOrient')){
+  $('browseOrient').onclick = ()=>{
+    state.browseOrient = state.browseOrient === 'landscape' ? 'portrait' : 'landscape';
+    applyBrowseOrient();
   };
 }
 
@@ -1448,24 +1756,31 @@ async function loadBrowse(opts){
     setBrowseSentinel('busy', 'Loading more…');
   }
   try{
+    const ch = homeChannelMeta(state.homeChannel || 'live');
+    const catalog = ch.mode === 'catalog';
+    // Kênh Discover: luôn gắn genre→channel. Catalog: facet tùy chọn + panel để lấy dropdown.
+    if(!catalog){
+      if(!state.browseSelect || !state.browseSelect.genre){
+        state.homeChannel = ch.id;
+        state.browseSelect = ch.genre ? { genre: ch.genre } : { genre: 'short_play' };
+      }
+    }
     const qs = new URLSearchParams({
       size: String(BROWSE_PAGE),
-      panel: reset ? '1' : '0',
+      panel: (catalog && reset) ? '1' : '0',
       offset: String(reset ? 0 : (state.browseNextOffset || 0)),
     });
     if(!reset && state.browseSessionId) qs.set('session_id', state.browseSessionId);
     Object.entries(state.browseSelect||{}).forEach(([k,v])=>{
       if(v) qs.set(k, v);
     });
+    // Catalog không chọn genre → fallback Live (feed.page Engine 3.x NPE / trống)
+    if(catalog && !qs.get('genre')) qs.set('genre', 'short_play');
     const d = await jget(`/api/hg2/feed?${qs.toString()}`);
     if(gen !== state.browseGen) return;
-    if(reset){
-      if(Array.isArray(d.facets) && d.facets.length){
-        state.browseFacets = d.facets;
-        renderBrowseFilters();
-      } else if(!(state.browseFacets||[]).length){
-        renderBrowseFilters();
-      }
+    if(catalog && reset && Array.isArray(d.facets) && d.facets.length){
+      state.browseFacets = d.facets;
+      renderBrowseFilters();
     }
     if(d.sessionId) state.browseSessionId = d.sessionId;
     const gotN = (d.results || []).length;
@@ -1488,7 +1803,7 @@ async function loadBrowse(opts){
       const src = d.source ? ` · ${d.source}` : '';
       $('browseEmpty').textContent = fresh.length
         ? ''
-        : (`No results${src}. Thử filter khác hoặc gõ tìm kiếm.`);
+        : (`No results${src}. Thử tab khác (Live action / Comic / …) hoặc tìm kiếm.`);
       bindCards($('browseGrid'));
       applyTitleVi($('browseGrid'));
     } else if(fresh.length){
@@ -1559,8 +1874,49 @@ function ensureBrowseScroll(){
   }
 }
 
+// 2026-11-15: Ranking / New có «Xem thêm» (trước: cứng top 100 / 48 phim, không có trang sau).
+async function loadRankMore(){
+  const b = $('rankMore'); b.disabled = true; b.textContent = 'Đang tải…';
+  try{
+    const qs = new URLSearchParams({chart: state.rankChart || 'ranklist_hot_sc', board: state.rankBoard || '',
+      size: '100', offset: String(state.rankNext || 0)});
+    const d = await jget(`/api/hg2/rank?${qs.toString()}`);
+    const start = state.rankNext || 0;
+    const results = (d.results || []).map(it => ({...it, episode_cnt: it.episode_cnt ?? it.episodes}));
+    const wrap = document.createElement('div');
+    wrap.innerHTML = results.map((it,i)=>cardHTML(it,{rank:start+i+1, heat:true})).join('');
+    [...wrap.children].forEach(n => $('rankGrid').appendChild(n));
+    bindCards($('rankGrid')); applyTitleVi($('rankGrid'));
+    state.rankNext = d.nextOffset != null ? Number(d.nextOffset) : start + results.length;
+    b.classList.toggle('hidden', !(d.hasMore && results.length));
+    $('rankHint').textContent = $('rankHint').textContent.replace(/ · top \d+$/, '') + ` · top ${state.rankNext}`;
+  }catch(e){ toast(e.message || 'Không tải thêm được'); }
+  finally{ b.disabled = false; b.textContent = 'Xem thêm'; }
+}
+async function loadNewMore(){
+  const b = $('newMore'); b.disabled = true; b.textContent = 'Đang tải…';
+  try{
+    const days = state.newDays || 7;
+    const qs = new URLSearchParams({size: '48', panel: '0', offset: String(state.newNext || 0),
+      online_time: `days_${days}`, sort: 'online_time'});
+    if(state.newSession) qs.set('session_id', state.newSession);
+    const d = await jget(`/api/hg2/feed?${qs.toString()}`);
+    const seen = new Set([...$('newGrid').querySelectorAll('[data-sid]')].map(n => n.dataset.sid));
+    const results = (d.results || []).map(it => ({...it, episode_cnt: it.episode_cnt ?? it.episodes}))
+      .filter(it => !seen.has(String(it.series_id || it.id || '')));
+    const wrap = document.createElement('div');
+    wrap.innerHTML = results.map(cardHTML).join('');
+    [...wrap.children].forEach(n => $('newGrid').appendChild(n));
+    bindCards($('newGrid')); applyTitleVi($('newGrid'));
+    if(d.sessionId) state.newSession = d.sessionId;
+    state.newNext = d.nextOffset != null ? Number(d.nextOffset) : (state.newNext || 0) + (d.results || []).length;
+    b.classList.toggle('hidden', !(d.hasMore && (d.results || []).length));
+  }catch(e){ toast(e.message || 'Không tải thêm được'); }
+  finally{ b.disabled = false; b.textContent = 'Xem thêm'; }
+}
 async function loadRank(){
   $('rankGrid').innerHTML = '<p class="muted">Loading…</p>';
+  $('rankMore').classList.add('hidden');
   try{
     const qs = new URLSearchParams({
       chart: state.rankChart || 'ranklist_hot_sc',
@@ -1580,8 +1936,13 @@ async function loadRank(){
       episode_cnt: it.episode_cnt ?? it.episodes,
     }));
     const hint = d.desc || (currentRankChart()||{}).desc_en || '';
-    const cap = results.length >= 100 ? '100' : String(results.length);
-    $('rankHint').textContent = (hint || 'Leaderboards') + ` · top ${cap}`;
+    state.rankNext = d.nextOffset != null ? Number(d.nextOffset) : results.length;
+    const now = new Date();
+    const md = now.toLocaleString('en-US', {month:'short', day:'numeric'});
+    $('rankHint').textContent = hint
+      ? `Updated: ${md} — ${hint}`
+      : `Updated: ${md} · top ${results.length}`;
+    $('rankMore').classList.toggle('hidden', !d.hasMore);
     $('rankGrid').innerHTML = results.map((it,i)=>cardHTML(it,{rank:i+1, heat:true})).join('')
       || '<p class="muted">Nothing ranked. This board has no dramas right now.</p>';
     bindCards($('rankGrid'));
@@ -1593,6 +1954,7 @@ async function loadRank(){
 
 async function loadNew(){
   $('newGrid').innerHTML = '<p class="muted">Loading…</p>';
+  $('newMore').classList.add('hidden'); state.newNext = 0; state.newSession = '';
   renderNewChrome();
   try{
     const days = state.newDays || 7;
@@ -1608,6 +1970,9 @@ async function loadNew(){
       ...it,
       episode_cnt: it.episode_cnt ?? it.episodes,
     }));
+    if(d.sessionId) state.newSession = d.sessionId;
+    state.newNext = d.nextOffset != null ? Number(d.nextOffset) : results.length;
+    $('newMore').classList.toggle('hidden', !d.hasMore);
     if(results.length){
       $('newGrid').innerHTML = results.map(cardHTML).join('');
       bindCards($('newGrid'));
@@ -1643,11 +2008,13 @@ function libCardHTML(it, opts={}){
   const size = fmtBytes(it.size||it.bytes||0);
   const cov = libPosterUrl(it);
   const picked = state.libPicked.has(name) || state.libPicked.has(sid);
-  const meta = [eps?`${eps} eps`:'', size].filter(Boolean).join(' · ');
+  const season = it.season != null ? `Season ${it.season}` : '';
+  const meta = [season, eps?`${eps} eps`:'', size].filter(Boolean).join(' · ');
   const vi = it.title_vi || '';
+  const ongoing = (it.complete === false || it.ongoing) ? `<span class="badge-on">Ongoing</span>` : '';
   return `<article class="card lib-card ${state.libSelect?'selecting':''} ${picked?'picked':''}" data-name="${escapeHtml(name)}" data-id="${escapeHtml(sid)}" data-sid="${escapeHtml(sid)}" data-title-zh="${escapeHtml(title)}" data-folder="${escapeHtml(it.folder||'')}">
     <div class="poster">
-      <span class="check">✓</span>
+      <span class="check">✓</span>${ongoing}
       ${cov?`<img loading="lazy" src="${cov}" alt=""/>`:''}
       ${eps?`<span class="badge">${eps} eps</span>`:''}
       <div class="hov">
@@ -1667,8 +2034,10 @@ function libNewCardHTML(it){
   const name = (it.cover||'').replace(/^file:/i,'').replace(/[\\\/]poster\.jpg$/i,'').replace(/^.*[\\\/]/,'');
   const cov = coverUrl(it.cover, name);
   const vi = it.title_vi || '';
+  const season = it.season!=null ? `Season ${it.season}` : 'New season';
   return `<article class="card lib-card" data-id="${escapeHtml(sid)}" data-sid="${escapeHtml(sid)}" data-title-zh="${escapeHtml(title)}" data-new="1">
     <div class="poster">
+      <span class="badge-new">New season</span>
       ${cov?`<img loading="lazy" src="${cov}" alt=""/>`:''}
       ${eps?`<span class="badge">${eps} eps</span>`:''}
       <div class="hov">
@@ -1677,17 +2046,17 @@ function libNewCardHTML(it){
     </div>
     <div class="tt">${escapeHtml(title)}</div>
     <div class="tvi"${vi?` title="${escapeHtml(vi)}"`:''}>${escapeHtml(vi)}</div>
-    <div class="meta">New season${it.season!=null?` ${it.season}`:''}${eps?` · ${eps} eps`:''}</div>
+    <div class="meta">${escapeHtml(season)}${eps?` · ${eps} eps`:''}</div>
   </article>`;
 }
 function renderLibFilters(){
   const nAll = (state.libItems||[]).length;
   const nNew = (state.libNewSeasons||[]).length;
   const folder = state.libFolder || 'D:\\Lib';
-  const short = folder.length>18 ? folder.slice(0,3)+'…'+folder.slice(-8) : folder;
+  const short = folder.length>28 ? folder.slice(0,2)+folder.slice(-10) : folder;
   const tabs = [
-    ['all', `All downloads (${nAll})`],
-    ['new', `New seasons (${nNew})`],
+    ['all', `All downloads ${nAll}`],
+    ['new', `New seasons ${nNew}`],
     ['root', short],
   ];
   $('libFilters').innerHTML = tabs.map(([id,lab])=>
@@ -1749,6 +2118,34 @@ function bindLibGrid(){
     }catch(err){ toast(err.message||'Action failed'); }
   };
 }
+async function refreshMergeBar(){
+  const bar = $('libMergeBar');
+  if(!bar) return;
+  try{
+    const d = await jget('/api/hg2/merge-queue');
+    const cur = d.current || (d.phase && d.phase.name) || '';
+    const batch = d.batch || {};
+    const q = d.queue || [];
+    const phase = d.phase || {};
+    const pct = Math.round(Math.max(0, Math.min(1, Number(phase.progress || phase.pct || 0))) * 100);
+    const waiting = Math.max(0, q.length);
+    const busy = !!(cur || d.worker || waiting);
+    bar.classList.toggle('on', busy);
+    if(!busy) return;
+    const name = typeof cur === 'string' ? cur : (cur.name || cur.title || '');
+    const bits = [];
+    if(name) bits.push(`Merging ${name}`);
+    else bits.push('Merging…');
+    if(pct) bits.push(`${pct}%`);
+    if(waiting) bits.push(`${waiting} waiting`);
+    else if(batch.total) bits.push(`${batch.finished || 0}/${batch.total}`);
+    $('libMergeTxt').textContent = bits.join(' · ');
+    $('libMergeProg').style.width = `${pct || (waiting ? 8 : 0)}%`;
+  }catch(_){
+    bar.classList.remove('on');
+  }
+}
+
 async function loadLibrary(){
   $('libGrid').innerHTML = '<p class="muted">Loading…</p>';
   try{
@@ -1762,6 +2159,7 @@ async function loadLibrary(){
       $('diskUsed').title = state.libFolder;
     }
     renderLibrary();
+    refreshMergeBar();
   }catch(e){
     $('libGrid').innerHTML = `<p class="muted">${escapeHtml(e.message||'Library failed')}</p>`;
   }
@@ -2149,6 +2547,20 @@ $('prevMask').addEventListener('click', (e)=>{
 
 $('drawerClose').onclick = $('dClose2').onclick = ()=> $('drawer').classList.remove('open');
 $('drawer').addEventListener('click', (e)=>{ if(e.target.id==='drawer') $('drawer').classList.remove('open'); });
+if($('dCopyLink')){
+  $('dCopyLink').onclick = async ()=>{
+    const sid = state.activeSeasonId || (state.selected && state.selected.series_id) || '';
+    const title = (state.selected && state.selected.title) || '';
+    const text = sid ? `https://www.hongguoduanju.com/series/${sid}` : title;
+    try{
+      await navigator.clipboard.writeText(text);
+      toast('Link copied');
+    }catch(_){ toast(text || 'No link'); }
+  };
+}
+if($('dChangePath')){
+  $('dChangePath').onclick = ()=> setNav('settings');
+}
 $('dDownload').onclick = downloadSelected;
 $('dDownloadAll').onclick = downloadAllSeasons;
 $('dSeasons').onclick = (e)=>{
@@ -2201,6 +2613,15 @@ $('libFilters').onclick = (e)=>{
   state.libPicked = new Set();
   renderLibrary();
 };
+if($('btnMergeStop')){
+  $('btnMergeStop').onclick = async ()=>{
+    try{
+      await jpost('/api/hg2/merge-queue/clear', {});
+      toast('Merge stopped');
+      refreshMergeBar();
+    }catch(e){ toast(e.message||'Stop merge failed'); }
+  };
+}
 $('btnUpdateInfo').onclick = async ()=>{
   try{
     toast('Updating info…');
@@ -2418,6 +2839,8 @@ refreshDisk();
 loadHgSettings().catch(()=>{});
 loadLibrary().catch(()=>{});
 setNav('browse');
+$('rankMore').onclick = loadRankMore;
+$('newMore').onclick = loadNewMore;
 </script>
 </body>
 </html>

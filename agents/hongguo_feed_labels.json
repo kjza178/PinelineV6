@@ -261,7 +261,14 @@
     "14天内上新": "Last 14 days",
     "30天内上新": "Last 30 days",
     "90天内上新": "Last 90 days",
-    "AI剧": "AI drama"
+    "AI剧": "AI drama",
+    "全部状态": "Any status",
+    "已完结": "Completed",
+    "连载中": "Ongoing",
+    "全部画风": "Any style",
+    "3D漫": "3D comic",
+    "2D漫": "2D comic",
+    "表情包": "Emoji style"
   },
   "empty": {
     "genre": "All genres",
@@ -270,6 +277,8 @@
     "category_dim_epoch": "Any background",
     "sort": "Recommended",
     "gender": "Everyone",
-    "online_time": "Any time"
+    "online_time": "Any time",
+    "creation_status": "Any status",
+    "category_dim_art_style": "Any style"
   }
 }

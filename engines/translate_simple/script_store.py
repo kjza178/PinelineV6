@@ -45,6 +45,9 @@ class ScriptStore:
         self.path = self.work_dir / SCRIPT
         self.trace_path = self.work_dir / TRACE
         self.rows: list[dict] = []
+        # 2026-11-30: ngôn ngữ đích của job (core/lang: "vi" | "en") — prompt / kiểm câu theo ngôn ngữ
+        from core import lang as _lang
+        self.lang = _lang.of_work_dir(self.work_dir)
         self._lock = threading.RLock()
 
     # ------------------------------------------------------------------ đọc/dựng
@@ -86,9 +89,11 @@ class ScriptStore:
                         continue
                 rows = []
                 seen = set()
-                for s in segments:
+                # port V2 fix 2026-11-23: asr.json salvage (crash giữa chừng) có thể thiếu `i` → theo thứ tự câu
+                no_i = any(s.get("i") is None for s in segments)
+                for pos, s in enumerate(segments):
                     try:
-                        ii = int(s.get("i"))
+                        ii = pos if no_i else int(s.get("i"))
                     except (TypeError, ValueError):
                         continue
                     seen.add(ii)
@@ -113,7 +118,8 @@ class ScriptStore:
                     if (r.get("vi") or "").strip():
                         self._trace("force", r.get("i"), r.get("vi"), "", "force: dịch lại")
                     r["vi"] = ""
-                    for k in ("rv", "mt", "s_spk", "s_to", "s_conf", "s_flags", "s_name_ok", "fill_pending"):
+                    for k in ("rv", "mt", "s_spk", "s_to", "s_conf", "s_flags", "s_name_ok", "fill_pending",
+                              "s_act", "s_step", "s_why"):
                         r.pop(k, None)
             self.rows = rows
             self.write()

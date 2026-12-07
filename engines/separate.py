@@ -73,6 +73,31 @@ def _cfg() -> dict:
     }
 
 
+DEMUCS_MODELS = ("htdemucs", "htdemucs_ft", "mdx_extra", "mdx_extra_q", "hdemucs_mmi")
+
+
+def demucs_model() -> tuple[str, int]:
+    """(model, shifts) — khoá DEMUCS_MODEL / DEMUCS_SHIFTS (pineline.config.json, rồi env). 2026-12-02: htdemucs 1 lượt
+    để sót giọng gốc «lạo xạo» trong no_vocals.wav → nghe rè dưới giọng Việt. htdemucs_ft (fine-tuned, ~4× chậm) và
+    shifts 2–3 (tách lệch thời gian rồi lấy trung bình, ~2–3× chậm) sạch hơn rõ. Mặc định giữ htdemucs / 1 như cũ."""
+    try:
+        from core.config import get as cfg
+        model = str(cfg("DEMUCS_MODEL", "") or os.getenv("DEMUCS_MODEL", "") or "htdemucs").strip()
+        shifts_raw = str(cfg("DEMUCS_SHIFTS", "") or os.getenv("DEMUCS_SHIFTS", "") or "1").strip()
+    except Exception as e:  # noqa: BLE001
+        print(f"[separate] đọc DEMUCS_MODEL/SHIFTS lỗi: {e} → htdemucs/1", flush=True)
+        model, shifts_raw = "htdemucs", "1"
+    if model not in DEMUCS_MODELS:
+        print(f"[separate] DEMUCS_MODEL={model!r} không hỗ trợ → htdemucs (chọn: {', '.join(DEMUCS_MODELS)})", flush=True)
+        model = "htdemucs"
+    try:
+        shifts = max(1, min(5, int(float(shifts_raw))))
+    except ValueError:
+        print(f"[separate] DEMUCS_SHIFTS={shifts_raw!r} không phải số → 1", flush=True)
+        shifts = 1
+    return model, shifts
+
+
 SR = 44100          # tần số audio đưa Demucs (htdemucs làm việc ở 44.1k)
 CHANNELS = 2
 _DUR_TOL_SEC = 2.0  # lệch tối đa giữa độ dài stem và video khi kiểm kết quả CŨ (chưa ghi n_frames)
@@ -325,13 +350,17 @@ def _run_demucs_on_file(
         shutil.rmtree(tmp_out, ignore_errors=True)
     tmp_out.mkdir(parents=True, exist_ok=True)
 
+    model, shifts = demucs_model()
     cmd = [
-        sys.executable, "-m", "demucs", "--two-stems=vocals",
+        sys.executable, "-m", "demucs", "--two-stems=vocals", "-n", model, "--shifts", str(shifts),
         "--device", device, "-o", str(tmp_out), str(src_audio),
     ]
+    # C7 (2026-11-29): % tách giọng đọc từ thanh tqdm của Demucs — server đặt TQDM_DISABLE=1 cho engine con (bớt log
+    # F5) và nó truyền xuống đây → không có dòng tiến độ → % đứng yên. Bỏ cờ đó cho riêng Demucs.
+    denv = {k: v for k, v in os.environ.items() if k != "TQDM_DISABLE"}
     proc = subprocess.Popen(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace", bufsize=1,
+        text=True, encoding="utf-8", errors="replace", bufsize=1, env=denv,
     )
 
     last = 0.0

@@ -50,13 +50,69 @@ ENGINE_CFG = {
     },
 }
 HF_HOME = _cfg.HF_HOME
+
+
+def _job_lang(path) -> str:
+    """Ngôn ngữ đích của job chứa `path` (work/<job>, work/<job>/tts, work/<job>/tts/_one_x…) theo manifest.
+    Không thuộc job nào (vd nghe thử giọng) → "vi". 2026-11-30 (core/lang)."""
+    from core import lang as _lang
+    p = Path(path)
+    for d in (p, *list(p.parents)[:3]):
+        if (d / "manifest.json").is_file():
+            return _lang.of_work_dir(d)
+    return "vi"
+
+
+def engine_for(work_dir, engine: str) -> str:
+    """Tiếng Anh chỉ OmniVoice đọc được (VieNeu = tiếng Việt) → job EN chọn vieneu thì tự đổi sang omnivoice."""
+    if engine == "vieneu" and _job_lang(work_dir) == "en":
+        print("[tts] job tiếng Anh — VieNeu chỉ đọc tiếng Việt → dùng OmniVoice (language=English)", flush=True)
+        return "omnivoice"
+    return engine
+
+
+def _refresh_engine_cfg() -> None:
+    """2026-11-21: đọc LẠI cấu hình lồng tiếng mỗi lần chạy (đổi trong Cài đặt / pineline.config.json có hiệu lực
+    ngay, không cần restart server). Trước: ENGINE_CFG + HF_HOME chụp 1 lần lúc import."""
+    global HF_HOME
+    g = _cfg.get
+    v_py = g("VIENEU_PY") or _cfg.venv_python(g("PINELINE_VIENEU_ENV") or _cfg._default_vieneu_env)
+    o_py = g("OMNI_PY") or _cfg.venv_python(g("PINELINE_OMNI_ENV") or _cfg._default_omni_env)
+    vv = ENGINE_CFG["vieneu"]
+    if not vv.get("_resolved_from") or vv.get("_resolved_from") != v_py:
+        vv["py"], vv["_resolved_from"] = v_py, v_py
+    vv["device"] = g("VIENEU_DEVICE") or "cuda"
+    try:
+        vv["batch_size"] = int(os.getenv("VIENEU_BATCH") or g("VIENEU_BATCH", "24") or "24")
+    except ValueError:
+        vv["batch_size"] = 24
+    oo = ENGINE_CFG["omnivoice"]
+    if not oo.get("_resolved_from") or oo.get("_resolved_from") != o_py:
+        oo["py"], oo["_resolved_from"] = o_py, o_py
+    oo["device"] = g("OMNI_DEVICE") or "cuda"
+    oo["cwd"] = g("OMNI_CWD") or str(Path(o_py).parent.parent.parent)
+    oo["model"] = g("OMNI_MODEL") or "splendor1811/omnivoice-vietnamese"
+    HF_HOME = g("HF_HOME") or str(_PROJ / ".cache" / "hf")
 VOICES_FILE = _PROJ / "voices" / "f5_voices.json"
+
+
+def tts_device_from_line(line: str) -> dict:
+    """«vieneu ready backend=pytorch engine.device=cuda» → {backend, device, gpu, label}."""
+    import re as _r
+    b = _r.search(r"backend=(\S+)", line or "")
+    d = _r.search(r"engine\.device=(\S+)", line or "")
+    backend = b.group(1) if b else ""
+    device = d.group(1) if d else ""
+    gpu = "cuda" in device.lower() and backend.lower() in ("pytorch", "torch", "")
+    return {"backend": backend, "device": device, "gpu": gpu,
+            "label": ("GPU" if gpu else "CPU") + (f" ({backend})" if backend else "")}
 
 
 def resolve_engine_python(engine: str) -> str:
     """Tìm python.exe của engine. Config sai path (thường sau install) -> thử chỗ mặc định."""
     if engine not in ENGINE_CFG:
         raise RuntimeError(f"Engine '{engine}' khong ho tro")
+    _refresh_engine_cfg()
     raw = ENGINE_CFG[engine]["py"]
     candidates = [Path(raw)] if raw else []
     if engine == "vieneu":
@@ -464,8 +520,9 @@ def run_clone_tts(work_dir: str | Path, engine: str, voice: str, speed: float = 
                   force: bool = False) -> dict:
     if engine not in ENGINE_CFG:
         raise RuntimeError(f"Engine '{engine}' không hỗ trợ. Có: {', '.join(ENGINE_CFG)}")
-    cfg = ENGINE_CFG[engine]
     work_dir = Path(work_dir).resolve()   # tuyệt đối: worker chạy ở cwd venv khác vẫn đúng
+    engine = engine_for(work_dir, engine)
+    cfg = ENGINE_CFG[engine]
     m = Manifest(work_dir)
 
     script_path = work_dir / "script.json"
@@ -531,8 +588,13 @@ def run_clone_tts(work_dir: str | Path, engine: str, voice: str, speed: float = 
             continue
         f = out_dir / f"seg_{s['i']:04d}.wav"
         if f.exists() and (f.stat().st_size < 1000 or _dur(f) <= 0.1):
-            done[s["i"]] = _silence_entry(s, out_dir, engine)
-            print(f"[tts] wav hỏng i={s['i']} -> silence", flush=True)
+            # wav hỏng từ lượt trước → xoá để đọc lại (trước đây cắm im lặng vĩnh viễn)
+            try:
+                f.unlink()
+                print(f"[tts] wav hỏng i={s['i']} -> xoá, đọc lại", flush=True)
+            except OSError as e:
+                print(f"[tts] wav hỏng i={s['i']} không xoá được ({e}) -> silence", flush=True)
+                done[s["i"]] = _silence_entry(s, out_dir, engine)
 
     total_target = sum(1 for s in segments if s.get("vi"))
     if force:
@@ -573,12 +635,15 @@ def run_clone_tts(work_dir: str | Path, engine: str, voice: str, speed: float = 
         if not todo:
             return _finalize(m, segments, done, tts_path, out_dir, engine, voice, speed, keys=stamp)
 
+        dev_info: dict = {}
+
         def _on_prog(cur: int, phase: str | None = None) -> None:
             # cur<0 = heartbeat load model (giữ n_done)
             if cur < 0:
                 ph=(phase or "loading").strip().lower()
                 if ph.startswith("vieneu") or ph=="ready":
-                    label=f"{engine} ready"
+                    dev_info.update(tts_device_from_line(phase or ""))
+                    label = f"{engine} ready · {dev_info.get('label') or '?'}"
                 elif ph.startswith("enroll"):
                     label=f"{engine} enroll"
                 elif ph.startswith("cpu"):
@@ -596,6 +661,8 @@ def run_clone_tts(work_dir: str | Path, engine: str, voice: str, speed: float = 
         _prog(m, len(pre_done), total_target, engine, f"{engine} spawn worker",
               voice=voice, speed=speed)
         _run_worker(engine, ref, ref_text, out_dir, speed, todo, on_prog=_on_prog)
+        if dev_info:      # 2026-11-21: lồng tiếng chạy GPU hay CPU → ghi lên job (UI thẻ Lồng tiếng)
+            m.data.setdefault("stages", {}).setdefault(STAGE, {})["device"] = dict(dev_info)
 
         print(f"[tts] worker DONE — đóng gói + recheck {len(todo)} wav...",
               flush=True)
@@ -717,6 +784,7 @@ def _run_worker(engine: str, ref: Path, ref_text: str, out_dir: Path, speed: flo
     (mặc định 600s) -> kill worker. Chống đơ CUDA/batch vô hạn.
     """
     import threading
+    _refresh_engine_cfg()
     cfg = ENGINE_CFG[engine]
     py = resolve_engine_python(engine)
     worker = Path(cfg["worker"])
@@ -731,6 +799,15 @@ def _run_worker(engine: str, ref: Path, ref_text: str, out_dir: Path, speed: flo
     for k in ("model", "num_step", "guidance_scale", "batch_size"):
         if k in cfg:
             payload[k] = cfg[k]
+    # 2026-11-30: ngôn ngữ đích của job → OmniVoice nhận language + model đa ngôn ngữ (bản tinh chỉnh tiếng Việt
+    # không đọc tiếng Anh tốt). OMNI_MODEL_EN trong pineline.config.json (mặc định k2-fsa/OmniVoice).
+    lang = _job_lang(out_dir)
+    from core import lang as _lang
+    payload["language"] = _lang.tts_language(lang)
+    if engine == "omnivoice" and lang == "en":
+        payload["model"] = _cfg.get("OMNI_MODEL_EN") or "k2-fsa/OmniVoice"
+    if engine == "vieneu" and lang == "en":
+        raise RuntimeError("VieNeu chỉ đọc tiếng Việt — job tiếng Anh cần OmniVoice")
     job.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
     env = dict(os.environ)
@@ -785,8 +862,9 @@ def _run_worker(engine: str, ref: Path, ref_text: str, out_dir: Path, speed: flo
                 # Đẩy trạng thái load lên UI (tránh kẹt chữ starting)
                 if on_prog and s.startswith(("loading", "enroll", "vieneu ready", "cpu_threads")):
                     try:
-                        # truyền phase thật (không gộp hết thành loading/enroll)
-                        on_prog(-1, s.split()[0] if s else "loading")
+                        # truyền phase thật (không gộp hết thành loading/enroll); «vieneu ready …» giữ cả dòng
+                        # (backend + engine.device) để ghi GPU/CPU lên job (2026-11-21)
+                        on_prog(-1, s if s.startswith("vieneu ready") else (s.split()[0] if s else "loading"))
                     except TypeError:
                         try:
                             on_prog(-1)
@@ -867,6 +945,7 @@ def resynth_clip(work_dir: str | Path, i: int, engine: str, voice: str,
                  speed: float = 1.0) -> dict:
     """Đọc lại DUY NHẤT câu index i -> tts/seg_i.wav + vá tts.json. Trả entry."""
     work_dir = Path(work_dir).resolve()
+    engine = engine_for(work_dir, engine)
     segments = json.loads((work_dir / "script.json").read_text(encoding="utf-8"))
     seg = next((s for s in segments if s["i"] == i), None)
     if not seg or not seg.get("vi"):
@@ -899,7 +978,7 @@ def _similar(a: str, b: str) -> float:
 _WH_QA = None
 
 
-def _asr_check(clips_texts: list, device: str = None):
+def _asr_check(clips_texts: list, device: str = None, language: str = "vi"):
     """Nghe ngược list [(wav_path, expected_vi)] -> [(score, transcript)]. Whisper small."""
     global _WH_QA
     from faster_whisper import WhisperModel
@@ -910,7 +989,7 @@ def _asr_check(clips_texts: list, device: str = None):
     out = []
     for wav, exp in clips_texts:
         try:
-            segs, _ = _WH_QA.transcribe(str(wav), language="vi", beam_size=1)
+            segs, _ = _WH_QA.transcribe(str(wav), language=language, beam_size=1)
             tr = " ".join(s.text.strip() for s in segs).strip()
             out.append((_similar(tr, exp), tr))
         except Exception:  # noqa: BLE001
@@ -924,6 +1003,7 @@ def verify_and_fix(work_dir, engine: str, voice: str, speed: float = 1.0,
     (rớt/sai chữ) hoặc rỗng -> tự gen lại (theo lô), lặp tối đa max_retries.
     'méo/rè' KHÔNG bắt ở đây (do chất giọng, gen lại không đổi) — dùng _cleanup_audio."""
     work_dir = Path(work_dir).resolve()
+    engine = engine_for(work_dir, engine)
     m = Manifest(work_dir)
     segments = json.loads((work_dir / "script.json").read_text(encoding="utf-8"))
     tts_path = work_dir / "tts.json"
@@ -939,7 +1019,7 @@ def verify_and_fix(work_dir, engine: str, voice: str, speed: float = 1.0,
     # 1) chấm điểm toàn bộ
     targets = [(c["i"], Path(c["audio"]), vi_by_i.get(c["i"], "")) for c in clips
                if c.get("audio") and vi_by_i.get(c["i"])]
-    scored = _asr_check([(p, t) for _, p, t in targets])
+    scored = _asr_check([(p, t) for _, p, t in targets], language=_job_lang(work_dir))
     bad = [(i, vi_for_tts(vi_by_i[i])) for (i, _p, _t), (sc, _tr) in zip(targets, scored) if sc < min_score]
     n_total = len(targets)
     print(f"[QA] {engine}/{voice}: {len(bad)}/{n_total} câu nghi lỗi (điểm < {min_score})")
@@ -956,7 +1036,7 @@ def verify_and_fix(work_dir, engine: str, voice: str, speed: float = 1.0,
             if f.exists():
                 _cleanup_audio(f); _apply_speed(f, speed)
                 recheck.append((i, f, vi))
-        res = _asr_check([(p, t) for _, p, t in recheck])
+        res = _asr_check([(p, t) for _, p, t in recheck], language=_job_lang(work_dir))
         still = []
         for (i, f, vi), (sc, _tr) in zip(recheck, res):
             if sc < min_score:
@@ -1008,6 +1088,7 @@ def fix_glitches(work_dir, engine: str, voice: str, speed: float = 1.0,
     GIỮ bản sạch nhất trong {gốc + các lần gen}. Không thay nếu gen lại không tốt hơn."""
     import shutil
     work_dir = Path(work_dir).resolve()
+    engine = engine_for(work_dir, engine)
     segments = json.loads((work_dir / "script.json").read_text(encoding="utf-8"))
     vi_by_i = {s["i"]: s["vi"] for s in segments if s.get("vi")}
     tts_path = work_dir / "tts.json"
@@ -1077,9 +1158,15 @@ def _prog(m, n_done, total, engine, phase, voice: str | None = None, speed: floa
     js.persist(m)
 
 
+# Quá ngưỡng câu mất tiếng (wav thiếu/hỏng) thì TTS báo lỗi thay vì cắm im lặng + done.
+TTS_LOST_MIN = 3
+TTS_LOST_RATIO = 0.05
+
+
 def _finalize(m, segments, done, tts_path, out_dir, engine, voice, speed, keys=None):
     out_dir = Path(out_dir)
     # Vá nốt câu còn thiếu (trivial / wav hỏng) trước khi mark_done
+    lost: list[int] = []      # câu có lời mà KHÔNG có tiếng (wav thiếu/hỏng) — không phải câu trivial
     for s in segments:
         if not s.get("vi") or s["i"] in done:
             continue
@@ -1089,12 +1176,27 @@ def _finalize(m, segments, done, tts_path, out_dir, engine, voice, speed, keys=N
         f = out_dir / f"seg_{s['i']:04d}.wav"
         if f.exists() and (f.stat().st_size < 1000 or _dur(f) <= 0.1):
             done[s["i"]] = _silence_entry(s, out_dir, engine)
+            lost.append(s["i"])
         elif not f.exists():
             # thiếu file thật sự — vẫn silence để pipeline không kẹt "thiếu 1"
             done[s["i"]] = _silence_entry(s, out_dir, engine)
+            lost.append(s["i"])
             print(f"[tts] thiếu seg_{s['i']:04d}.wav -> silence", flush=True)
 
     _stamp_keys(done, keys)
+    total_target = sum(1 for s in segments if s.get("vi") and not _is_trivial_vi(s.get("vi")))
+    limit = max(TTS_LOST_MIN, int(total_target * TTS_LOST_RATIO))
+    if len(lost) > limit:
+        # Worker chết giữa chừng (OOM…) → không được ra video câm rồi đánh done.
+        for i in lost:
+            done.pop(i, None)       # không lưu silence giả vào tts.json → lần chạy lại sẽ đọc các câu này
+        ordered = [done[s["i"]] for s in segments if s["i"] in done]
+        tts_path.write_text(json.dumps(ordered, ensure_ascii=False), encoding="utf-8")
+        why = (f"TTS thiếu tiếng {len(lost)}/{total_target} câu (ngưỡng {limit}) — worker có thể đã lỗi/OOM; "
+               f"đã giữ {len(ordered)} câu tốt, chạy lại TTS để đọc phần thiếu")
+        print(f"[tts] LỖI: {why}", flush=True)
+        m.mark_failed(STAGE, why)
+        raise RuntimeError(why)
     ordered = [done[s["i"]] for s in segments if s["i"] in done]
     print(f"[tts] ghi tts.json ({len(ordered)} câu)...", flush=True)
     tts_path.write_text(json.dumps(ordered, ensure_ascii=False), encoding="utf-8")

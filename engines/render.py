@@ -40,6 +40,7 @@ import importlib as _importlib
 import engines.assemble as _assemble
 import engines.media_ts as _media_ts
 import engines.sfx_lib as _sfx_lib
+import engines.loudness as _loudness
 import engines.render_fx as _render_fx
 # Server chỉ reload render mỗi lần mux; reload kèm để server (import assemble trong hàm) dùng code mới.
 _importlib.reload(_assemble)
@@ -532,7 +533,7 @@ def _run_chunked(video: Path, work_dir: Path, graph: str, venc: list[str], pre_i
         cmd = ["ffmpeg", "-progress", "pipe:1", "-nostats", "-y", "-copyts", *pre_in]
         if s > 0:
             cmd += ["-ss", f"{s:.6f}"]
-        cmd += ["-i", _ff_input(video, work_dir), "-filter_complex_script", script.name,
+        cmd += ["-i", _ff_input(video, work_dir), filter_script_opt(), script.name,
                 "-map", "[vout]", "-an", *venc]
         if e is not None:
             cmd += ["-to", f"{e:.6f}"]
@@ -556,12 +557,14 @@ def _run_chunked(video: Path, work_dir: Path, graph: str, venc: list[str], pre_i
 
     # AAC chỉ chạy 1 luồng (~14x realtime) -> encode song song với video, lúc ghép chỉ copy.
     aud = work_dir / "_audio.m4a"
-    acmd = ["ffmpeg", "-y", "-i", _ff_input(mixed, work_dir), "-vn", "-c:a", "aac", "-b:a", abit, "-ar", "48000"]
+    acmd = ["ffmpeg", "-y", "-i", _ff_input(mixed, work_dir), "-vn", *_loudness.aac_args(abit)]
     if total and total > 0:
         acmd += ["-t", f"{total:.3f}"]
     acmd += ["-loglevel", "error", aud.name]
-    aproc = subprocess.Popen(acmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                             encoding="utf-8", errors="replace", cwd=str(work_dir))
+    # stderr ra file, không PIPE: không ai đọc pipe tới khi ffmpeg thoát → đầy buffer là treo vĩnh viễn ở 99%.
+    aerr_path = work_dir / "_audio.err.log"
+    aerr = open(aerr_path, "w", encoding="utf-8", errors="replace")  # noqa: SIM115 — đóng sau khi aproc thoát
+    aproc = subprocess.Popen(acmd, stdout=subprocess.DEVNULL, stderr=aerr, cwd=str(work_dir))
     _no_power_throttle(aproc.pid)
     print(f"[render] chia {n} khúc ~{max(lens):.0f}s · {par} khúc song song · "
           f"cắt tại {', '.join(f'{c:.3f}s' for c in cuts)}", flush=True)
@@ -616,7 +619,8 @@ def _run_chunked(video: Path, work_dir: Path, graph: str, venc: list[str], pre_i
         threads[i].join(timeout=5)
 
     def _cleanup() -> None:
-        for f in parts + [lst, aud]:
+        aerr.close()
+        for f in parts + [lst, aud, aerr_path]:
             try:
                 f.unlink(missing_ok=True)
             except OSError:
@@ -651,9 +655,14 @@ def _run_chunked(video: Path, work_dir: Path, graph: str, venc: list[str], pre_i
             return 1, "stopped by user"
     (work_dir / ".ffmpeg.pid").unlink(missing_ok=True)
     aud_ok = aproc.returncode == 0 and aud.exists() and aud.stat().st_size > 0
+    aerr.close()
     if not aud_ok:
-        print(f"[render] encode audio song song lỗi, encode lại lúc ghép: "
-              f"{(aproc.stderr.read() if aproc.stderr else '')[-200:]}", flush=True)
+        try:
+            atail = aerr_path.read_text(encoding="utf-8", errors="replace")[-200:]
+        except OSError as e:
+            atail = f"(không đọc được log: {e})"
+        print(f"[render] encode audio song song lỗi, encode lại lúc ghép: {atail}", flush=True)
+    aerr_path.unlink(missing_ok=True)
 
     lines = []
     for i, f in enumerate(parts):
@@ -672,7 +681,7 @@ def _run_chunked(video: Path, work_dir: Path, graph: str, venc: list[str], pre_i
                "-map", "0:v", "-map", "1:a", "-c", "copy"]
     else:
         cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst.name, "-i", _ff_input(mixed, work_dir),
-               "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", abit]
+               "-map", "0:v", "-map", "1:a", "-c:v", "copy", *_loudness.aac_args(abit)]
     if total and total > 0:
         cmd += ["-t", f"{total:.3f}"]
     cmd += ["-loglevel", "error", out_tmp.name]
@@ -759,11 +768,48 @@ def _nvenc_mark_fail(err: str) -> None:
               "(RENDER_ENCODER=nvenc để ép thử GPU lại)", flush=True)
 
 
+_FILTER_SCRIPT_OPT: str | None = None
+
+
+def filter_script_opt() -> str:
+    """Tên tuỳ chọn ffmpeg để nạp filtergraph TỪ FILE — dò một lần theo ffmpeg đang cài.
+
+    fix 2026-11-14 (CI Windows, ffmpeg 8): `-filter_complex_script` bị BỎ từ ffmpeg 8.0 («Unrecognized option») —
+    máy nâng ffmpeg là mọi lần render hỏng. Cú pháp thay thế `-/filter_complex <file>` có từ ffmpeg 7.0.
+    Thử cú pháp mới bằng một lệnh thật (không đoán theo chuỗi version — bản build git không có số); không được
+    thì dùng tên cũ (ffmpeg ≤ 6). Không gọi được ffmpeg → tên cũ, lỗi sẽ lộ ở lệnh render thật."""
+    global _FILTER_SCRIPT_OPT
+    if _FILTER_SCRIPT_OPT is None:
+        import tempfile
+        opt = "-filter_complex_script"
+        probe = None
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+                f.write("[0:v]null[v]")
+                probe = f.name
+            r = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-v", "error", "-f", "lavfi", "-i", "color=s=16x16:d=0.04",
+                 "-/filter_complex", probe, "-map", "[v]", "-frames:v", "1", "-f", "null", "-"],
+                capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if r.returncode == 0:
+                opt = "-/filter_complex"
+        except Exception as e:  # noqa: BLE001
+            print(f"[render] không dò được cú pháp filter script của ffmpeg ({e}) → dùng {opt}", flush=True)
+        finally:
+            if probe:
+                try:
+                    os.unlink(probe)
+                except OSError:
+                    pass
+        _FILTER_SCRIPT_OPT = opt
+    return _FILTER_SCRIPT_OPT
+
+
 def _attach_filter_complex(cmd: list[str], graph: str, work_dir: Path) -> Path:
     """Ghi filtergraph ra file — tránh cắt cmdline Windows (~8191 ký tự)."""
     script = Path(work_dir) / "_filter_complex.txt"
     script.write_text(graph, encoding="utf-8")
-    cmd += ["-filter_complex_script", script.name]
+    cmd += [filter_script_opt(), script.name]
     return script
 
 
@@ -1889,6 +1935,19 @@ def _parse_flip(flip: str | None) -> tuple[bool, bool]:
     return False, False
 
 
+def _job_sub_scale(m) -> float:
+    """Cỡ chữ phụ đề của job (2026-12-07): queue_opts ghim → opts job → Cài đặt chung (batch_config) → 1.0."""
+    from core import batch_config as _bc
+    for src in ((m.data.get("queue_opts") or {}), (m.data.get("opts") or {})):
+        if isinstance(src, dict) and src.get("sub_size") not in (None, ""):
+            return _bc.sub_size(src["sub_size"])
+    try:
+        return _bc.sub_size(_bc.load().get("sub_size", 1.0))
+    except Exception as e:  # noqa: BLE001
+        print(f"[render] đọc cỡ chữ phụ đề lỗi: {e} — dùng 100%", flush=True)
+        return 1.0
+
+
 def build_video_filter(W: int, H: int, zoom: float, ocr: list[dict],
                        srt: Path | None, hardsub_blur: bool,
                        band: tuple | None = None,
@@ -1904,6 +1963,7 @@ def build_video_filter(W: int, H: int, zoom: float, ocr: list[dict],
                        brand_logo: str | None = None,
                        frame: str | None = None,
                        hs_track: dict | None = None,
+                       sub_scale: float = 1.0,
                        ) -> tuple[str, dict]:
     """Trả (filter_comma_chain_without_final_vout, meta).
 
@@ -2117,7 +2177,9 @@ def build_video_filter(W: int, H: int, zoom: float, ocr: list[dict],
             f"[wb{i}][wbl{i}]overlay={rx}:{ry}{ov_en}"
         )
 
-    fscale = max(1.0, H / 720.0)
+    # 2026-12-07: tỉ lệ theo CẠNH NGẮN (trước: chiều cao) — phim dọc 1080×1920 bị nhân 2,67× (chữ 45 → 120px, tràn
+    # khung). Phim ngang: cạnh ngắn = chiều cao → không đổi.
+    fscale = max(1.0, min(W, H) / 720.0)
     ocr_fs = max(18, int(26 * fscale))
     ocr_bw, ocr_bh = max(160, int(220 * fscale)), max(32, int(42 * fscale))
     for e in ocr:
@@ -2147,7 +2209,7 @@ def build_video_filter(W: int, H: int, zoom: float, ocr: list[dict],
         else:
             sp = str(srt_p.resolve()).replace("\\", "/").replace(":", "\\:")
         base_fs = int(float(cfg("SUB_FONT_SIZE", "36") or "36"))
-        sub_fs = max(12, int(base_fs * fscale))
+        sub_fs = max(12, int(base_fs * fscale * (sub_scale or 1.0)))
         font = (cfg("SUB_FONT", "Arial") or "Arial").replace("'", "")
         bold = 0 if (cfg("SUB_BOLD", "0") or "0") in ("0", "false", "no") else 1
         outline = int(float(cfg("SUB_OUTLINE", "2") or "2"))
@@ -2188,10 +2250,11 @@ def build_video_filter(W: int, H: int, zoom: float, ocr: list[dict],
                 print(f"[render] sub Việt bám {len(mvs)} dải hardsub: {n_ev} câu, MarginV {sorted(set(mvs))}",
                       flush=True)
         parts.append(
+            # Phim dọc (H > W): WrapStyle=0 — khung hẹp, câu dài phải tự xuống dòng thay vì tràn ra ngoài mép.
             # WrapStyle=2: KHÔNG soft-wrap — chỉ xuống dòng khi có \N.
             # (WrapStyle=1 vẫn bẻ dòng khi text rộng hơn khung — gây 2 dòng dù CUT.)
             f"subtitles='{sp}':force_style='FontName={font},FontSize={sub_fs},"
-            f"PlayResX={W},PlayResY={H},WrapStyle=2,"
+            f"PlayResX={W},PlayResY={H},WrapStyle={0 if H > W else 2},"
             f"PrimaryColour={pri},OutlineColour={outc},BackColour=&H00000000,"
             f"BorderStyle=1,Outline={outline},Shadow={shadow},Alignment={align},"
             f"MarginV={mv},MarginL={ml},MarginR={mr},Bold={bold}'"
@@ -2290,6 +2353,8 @@ def _ensure_mixed_audio(
     af_probe, used = _build_audio_filter(
         probe, work_dir, dub, no_vocals, vocals, audio_mode, voice_vol, orig_vol)
     sig = _mix_signature(probe, af_probe, total, work_dir)
+    loud_conf = _loudness.config()
+    sig["loudness"] = _loudness.signature(loud_conf)        # 2026-12-02: chuẩn hoá độ to giới hạn theo đỉnh
     need = (not mixed.exists()) or mixed.stat().st_size < 100_000
     old_sig = None
     if not need:
@@ -2335,7 +2400,8 @@ def _ensure_mixed_audio(
     if total and total > 0:
         cmd += ["-t", f"{total:.3f}"]
     tmp = work_dir / "mixed_audio.partial.wav"
-    cmd += ["-c:a", "pcm_s24le", "-ar", "48000", "-ac", "2",
+    # -rf64 auto: WAV 24-bit stereo 48 kHz chạm giới hạn 4 GiB của RIFF ở ~4,1 giờ → tự chuyển RF64 khi cần
+    cmd += ["-c:a", "pcm_s24le", "-ar", "48000", "-ac", "2", "-rf64", "auto",
             "-loglevel", "error", tmp.name]
     rc, err = _ffmpeg_progress(cmd, total, m, cwd=work_dir, hi=15.0)
     if rc != 0:
@@ -2345,6 +2411,24 @@ def _ensure_mixed_audio(
             pass
         raise RuntimeError(f"pass1 audio-mix lỗi: {err}")
     import os as _os
+    if loud_conf["on"]:
+        # Độ to −14 LUFS cho YouTube nhưng mức tăng bị chặn theo ĐỈNH (limiter chỉ chặn ≤ MAX_GR dB) — tăng thẳng rồi
+        # limiter đè 6–8 dB chính là tiếng rè (docs/fixes/2026-12-02-render-audio-re.md, engines/loudness.py).
+        normed = work_dir / "mixed_audio.norm.partial.wav"
+        try:
+            pl = _loudness.normalize(tmp, normed, loud_conf)
+        except (RuntimeError, OSError) as e:
+            pl = None
+            print(f"[render] chuẩn hoá độ to lỗi → giữ bản trộn gốc: {e}", flush=True)
+        if pl is not None:
+            print(f"[render] {_loudness.describe(pl)}{'' if pl['applied'] else ' · giữ nguyên'}", flush=True)
+            _loudness.write_report(work_dir / "loudness.json", pl)
+            if pl["applied"]:
+                _os.replace(normed, tmp)
+        try:
+            normed.unlink(missing_ok=True)
+        except OSError:
+            pass
     _os.replace(tmp, mixed)
     _write_mix_signature(sig_path, sig)
     print(f"[render] pass1 xong {mixed.name} ({mixed.stat().st_size/1e6:.0f} MB)", flush=True)
@@ -2375,6 +2459,35 @@ def _write_mix_signature(path: Path, sig: dict) -> None:
         os.replace(tmp, path)
     except OSError as e:
         print(f"[render] không ghi được {path.name}: {e}", flush=True)
+
+
+# Xử lý giọng Việt trước khi trộn (khoá RENDER_VOICE_FX, 2026-12-02):
+#   full  — như cũ: lọc rumble <75 Hz + dịu xuýt −1.8 dB@6.5 kHz + nén nhẹ (makeup 1.12)
+#   light — chỉ lọc rumble <75 Hz
+#   off   — để nguyên giọng TTS (chỉ còn âm lượng RENDER_DUB_VOL) — ÍT ĐỔI GIỌNG NHẤT
+# Đo trên giọng VieNeu thật (V7.wav, LRA 1.2 LU — TTS vốn rất đều): bộ nén ép 2.5 dB TB (tối đa 5.6) làm thân giọng
+# mỏng đi ~2.5 dB so với âm xuýt, mà độ to cuối còn NHỎ hơn 0.6 LU; treble cắt xuýt của giọng vốn đã tối.
+VOICE_FX = {
+    "full": "highpass=f=75,treble=g=-1.8:f=6500,acompressor=threshold=0.14:ratio=2.2:attack=12:release=160:makeup=1.12",
+    "light": "highpass=f=75",
+    "off": "anull",
+}
+
+
+def voice_fx_chain() -> str:
+    mode = str(cfg("RENDER_VOICE_FX", "full") or "full").strip().lower()
+    if mode not in VOICE_FX:
+        print(f"[render] RENDER_VOICE_FX={mode!r} lạ → dùng full", flush=True)
+        mode = "full"
+    return VOICE_FX[mode]
+
+
+# Duck tiếng nền khi có giọng Việt (2026-12-02, điều tra «render xong âm thanh rè»): trước attack=5 ms
+# + ratio 12–14 → nền bị giật xuống ~20 dB trong 5 ms ở mỗi âm tiết và gain bám theo CAO ĐỘ giọng
+# → méo/«lụp bụp» trên nhạc nền suốt lúc thoại (đo: méo −14 dB, điều biến theo cao độ −41 dB).
+# attack 25 / release 350 / knee 6 / ratio 8: độ sâu duck gần như cũ (~21 dB thay vì ~22) nhưng méo
+# còn −20 dB và −50 dB. Chi tiết + số đo: docs/fixes/2026-12-02-render-audio-re.md
+DUCK_SC = "sidechaincompress=threshold=0.02:ratio=8:attack=25:release=350:knee=6"
 
 
 def _build_audio_filter(cmd: list, work_dir: Path, dub: Path | None, no_vocals: Path,
@@ -2409,8 +2522,7 @@ def _build_audio_filter(cmd: list, work_dir: Path, dub: Path | None, no_vocals: 
 
     dv = dub_volume()
     st = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
-    # Lọc rumble đáy (<75Hz) + dịu âm xuýt (s/x/ch ~6.5kHz) + nén nhẹ ổn định âm lượng trong câu + chặn đỉnh 0.92
-    vo_eq = "highpass=f=75,treble=g=-1.8:f=6500,acompressor=threshold=0.14:ratio=2.2:attack=12:release=160:makeup=1.12"
+    vo_eq = voice_fx_chain()
     lim = "alimiter=limit=0.92:attack=5:release=60:level=0"
 
     if mode == "voice_only":
@@ -2448,9 +2560,8 @@ def _build_audio_filter(cmd: list, work_dir: Path, dub: Path | None, no_vocals: 
             mode = "duck"
         else:
             vol = bgm_volume()
-            ov = float(orig_vol)
-            if ov > 0.28:
-                ov = 0.18
+            # trần 0.28 (để không át nhạc mới). fix 2026-11-15: trước >0.28 bị hạ thẳng về 0.18 → kéo cao lại nhỏ đi
+            ov = min(float(orig_vol), 0.28)
             cmd += ["-stream_loop", "-1", "-i", _ai(bgm), "-i", _ai(dub)]
             if have_nv:
                 cmd += ["-i", _ai(no_vocals)]
@@ -2464,7 +2575,7 @@ def _build_audio_filter(cmd: list, work_dir: Path, dub: Path | None, no_vocals: 
             af = (
                 f"[2:a]{vo_eq},volume={dv},asplit=2[sc0][vo];[sc0]apad[sc];"
                 f"{og_chain};"
-                "[og][sc]sidechaincompress=threshold=0.02:ratio=14:attack=5:release=220[dk];"
+                f"[og][sc]{DUCK_SC}[dk];"
                 f"[1:a]volume={vol},{st}[bg];"
                 f"[vo]{st}[vx];"
                 f"[dk][bg][vx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,{lim}[aout]"
@@ -2484,7 +2595,7 @@ def _build_audio_filter(cmd: list, work_dir: Path, dub: Path | None, no_vocals: 
         cmd += ["-i", _ai(fx), "-i", _ai(bg), "-i", _ai(dub)]   # 1,2,3
         af = (
             f"[3:a]{vo_eq},volume={sv},{st},apad=whole_dur={whole},asplit=3[scA][scB][vo];"
-            f"[1:a]volume={fv},{st}[fx];[fx][scA]sidechaincompress=threshold=0.03:ratio=4:attack=5:release=280[fxd];"
+            f"[1:a]volume={fv},{st}[fx];[fx][scA]sidechaincompress=threshold=0.03:ratio=4:attack=20:release=300:knee=4[fxd];"
             f"[2:a]volume={mv},{st}[bg];[bg][scB]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[bgd];"
             "[fxd][bgd][vo]amix=inputs=3:duration=longest:dropout_transition=2:normalize=0,"
             "alimiter=limit=0.89:attack=5:release=80:level=0[aout]"
@@ -2515,7 +2626,7 @@ def _build_audio_filter(cmd: list, work_dir: Path, dub: Path | None, no_vocals: 
         duck_tag = "sidechain"
     # sidechaincompress dừng ở input ngắn hơn -> đệm sidechain để tiếng gốc chạy hết video
     af = (f"[1:a]{vo_eq},volume={dv},{st},asplit=2[sc0][vo];[sc0]apad[sc];{og_chain};"
-          "[og][sc]sidechaincompress=threshold=0.02:ratio=12:attack=5:release=280[dk];"
+          f"[og][sc]{DUCK_SC}[dk];"
           f"[dk][vo]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0,{lim}[aout]")
     return af, f"duck({duck_tag}/dub{dv})"
 
@@ -2801,7 +2912,8 @@ def run_render(work_dir: str | Path, zoom: float = 1.12, add_sub: bool = True,
             censor_expr=_censor_expr(work_dir),
             wm_fracs=wm_fracs, motion=motion, lut=lut, grain=grain, fps=fps,
             work_dir=work_dir, brand=brand, brand_text=brand_text,
-            brand_mode=brand_mode, brand_logo=brand_logo, frame=frame, hs_track=hs_track)
+            brand_mode=brand_mode, brand_logo=brand_logo, frame=frame, hs_track=hs_track,
+            sub_scale=_job_sub_scale(m))
 
         total = _probe_dur(video)
         mode_n = _normalize_audio_mode(audio_mode, no_vocals.exists())
@@ -2884,12 +2996,11 @@ def run_render(work_dir: str | Path, zoom: float = 1.12, add_sub: bool = True,
         # Giữ đúng mốc thời gian gốc (không làm tròn về lưới 1/fps) — khớp audio cả với nguồn VFR.
         venc += ["-enc_time_base", "demux"]
         cmd += venc
-        abit = "128k" if vbit == "2M" else "192k"
+        abit = _loudness.audio_bitrate()  # RENDER_AUDIO_BITRATE, mặc định 384k (trước: 128k/192k)
         # Không dùng -shortest. Chốt bằng -t theo độ dài video.
         if total_render and total_render > 0:
             cmd += ["-t", f"{total_render:.3f}"]
-        cmd += ["-c:a", "aac", "-b:a", abit, "-ar", "48000",
-                "-loglevel", "error", out_tmp.name]
+        cmd += [*_loudness.aac_args(abit), "-loglevel", "error", out_tmp.name]
         enc_label = (
             "nvenc+hwaccel" if use_hwaccel else
             ("nvenc" if use_nvenc else "x264")
@@ -2970,8 +3081,7 @@ def run_render(work_dir: str | Path, zoom: float = 1.12, add_sub: bool = True,
                              "-pix_fmt", "yuv420p", "-gpu", "0", "-enc_time_base", "demux"]
                     if total_render and total_render > 0:
                         cmd2 += ["-t", f"{total_render:.3f}"]
-                    cmd2 += ["-c:a", "aac", "-b:a", abit, "-ar", "48000",
-                             "-loglevel", "error", out_tmp.name]
+                    cmd2 += [*_loudness.aac_args(abit), "-loglevel", "error", out_tmp.name]
                     rc, err = _ffmpeg_progress(cmd2, total_render, m, cwd=work_dir, lo=enc_lo)
                 if rc != 0:
                     raise RuntimeError(

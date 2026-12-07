@@ -32,6 +32,7 @@ HTTP local (UI):
   GET  http://127.0.0.1:8802/hg/preview?sid=<id|tên|số BXH>&ep=1
 """
 from __future__ import annotations
+import html as _html
 import sys as _sync_sys  # sync_from_v2: bootstrap — chạy trực tiếp vẫn import được core.*/engines.*
 from pathlib import Path as _SyncP
 _SYNC_ROOT = str(_SyncP(__file__).resolve().parents[1])
@@ -1009,7 +1010,6 @@ class CtrlHandler(BaseHTTPRequestHandler):
                 import importlib
                 # Không reload hongguo_bridge — reload làm orphan MainKt (stdio handle mất).
                 global feeder
-                feeder = importlib.reload(feeder)
                 self._json(200, feeder.library_view(BASE))
             except Exception as e:  # noqa: BLE001
                 self._json(500, {"error": str(e)})
@@ -1024,7 +1024,6 @@ class CtrlHandler(BaseHTTPRequestHandler):
         if path in ("/test-channel/status", "/test-channel/recheck-health", "/test-channel/reset-quota"):
             import agents.test_channel as test_channel
             import importlib
-            test_channel = importlib.reload(test_channel)
             if path == "/test-channel/reset-quota":
                 from urllib.parse import parse_qs, urlsplit
                 qs = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
@@ -1038,7 +1037,6 @@ class CtrlHandler(BaseHTTPRequestHandler):
         if path == "/test-channel/auth-url":
             import agents.test_channel as test_channel
             import importlib
-            test_channel = importlib.reload(test_channel)
             from urllib.parse import parse_qs, urlsplit
             qs = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             host = self.headers.get("Host") or f"127.0.0.1:{CTRL_PORT}"
@@ -1053,7 +1051,6 @@ class CtrlHandler(BaseHTTPRequestHandler):
         if path == "/test-channel/callback":
             import agents.test_channel as test_channel
             import importlib
-            test_channel = importlib.reload(test_channel)
             from urllib.parse import parse_qs, urlsplit
             qs = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             code = qs.get("code") or ""
@@ -1076,14 +1073,14 @@ class CtrlHandler(BaseHTTPRequestHandler):
                     .b{{display:inline-block;padding:10px 20px;background:#238636;color:#fff;border-radius:6px;font-weight:600;margin-top:15px}}</style></head>
                     <body><div class="box">
                       <h2>🎉 Kết nối Kênh Phụ Test Thành Công!</h2>
-                      <p>Kênh đã liên kết: <b>{ch_name}</b> ({res.get('email')})</p>
+                      <p>Kênh đã liên kết: <b>{_html.escape(str(ch_name))}</b> ({_html.escape(str(res.get('email') or ''))})</p>
                       <p style="color:#8b949e;font-size:13px">Từ nay Pineline sẽ tự động upload clip mẫu 90s lên kênh này để kiểm tra bản quyền.</p>
                       <a href="/films/ui" class="b">Quay lại Giao diện Pineline</a>
                       <script>setTimeout(function(){{ if(window.opener){{ window.close(); }} else {{ window.location.href='/films/ui'; }} }}, 3000);</script>
                     </div></body></html>
                     """
                 except Exception as e:
-                    html = f"<h3>❌ Lỗi kết nối Google OAuth: {e}</h3><br><a href='/films/ui'>Quay lại</a>"
+                    html = f"<h3>❌ Lỗi kết nối Google OAuth: {_html.escape(str(e))}</h3><br><a href='/films/ui'>Quay lại</a>"
             body = html.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1172,33 +1169,13 @@ class CtrlHandler(BaseHTTPRequestHandler):
             return
         if path in ("/meta/baike", "/api/meta/baike"):
             from urllib.parse import parse_qs, urlsplit
+            from services import ui_tools
             qs = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-            q = (qs.get("q") or qs.get("title") or "").strip()
-            if not q:
-                self._json(400, {"ok": False, "error": "thiếu tên phim"})
-                return
             try:
-                import agents.hongguo_bridge as hg
-                info = hg.baike_deep(title=q)
-                intro_vi = ""
-                try:
-                    import engines.title_mt as tmt
-                    if info.get("intro"):
-                        tr = tmt.translate_titles([{"series_id": "intro", "title": info["intro"][:300]}])
-                        if tr.get("items"):
-                            intro_vi = tr["items"][0].get("title_vi", "")
-                except Exception:
-                    pass
-                self._json(200, {
-                    "ok": True,
-                    "title": info.get("title") or q,
-                    "tags": info.get("tags") or [],
-                    "intro": info.get("intro") or "",
-                    "intro_vi": intro_vi,
-                    "actors": info.get("actors") or [],
-                    "roles": info.get("roles") or [],
-                })
-            except Exception as e:
+                self._json(200, ui_tools.baike(qs.get("q") or qs.get("title") or ""))
+            except ValueError as e:
+                self._json(400, {"ok": False, "error": str(e)})
+            except Exception as e:  # noqa: BLE001
                 self._json(500, {"ok": False, "error": str(e)})
             return
         if path in ("/canva/status", "/api/canva/status"):
@@ -1214,7 +1191,6 @@ class CtrlHandler(BaseHTTPRequestHandler):
         if path in ("/canva/auth-url", "/api/canva/auth-url"):
             import agents.canva_client as canva_client
             import importlib
-            canva_client = importlib.reload(canva_client)
             try:
                 url, state = canva_client.generate_auth_url()
                 self._json(200, {"ok": True, "url": url, "state": state})
@@ -1228,7 +1204,7 @@ class CtrlHandler(BaseHTTPRequestHandler):
             state = qs.get("state") or ""
             err = qs.get("error") or ""
             if err:
-                msg = f"Canva từ chối kết nối: {err}"
+                msg = f"Canva từ chối kết nối: {_html.escape(err)}"
             elif not code:
                 msg = "Thiếu authorization code từ Canva"
             else:
@@ -1237,7 +1213,7 @@ class CtrlHandler(BaseHTTPRequestHandler):
                     canva_client.exchange_code(code, state)
                     msg = "SUCCESS"
                 except Exception as e:
-                    msg = f"Lỗi đổi token: {e}"
+                    msg = f"Lỗi đổi token: {_html.escape(str(e))}"
             html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Canva Connect</title>
 <style>body{{font-family:system-ui;background:#181818;color:#eee;text-align:center;padding:50px}}
 .box{{background:#222;border:1px solid #333;border-radius:8px;padding:30px;max-width:460px;margin:auto}}
@@ -1246,7 +1222,7 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
 <h2>{'🎉 Kết nối Canva thành công!' if msg == 'SUCCESS' else '❌ Lỗi kết nối'}</h2>
 <p>{'Bạn có thể đóng cửa sổ này và quay lại Pineline.' if msg == 'SUCCESS' else msg}</p>
 <button onclick="window.close()">Đóng cửa sổ này</button>
-</div><script>if('{msg}'==='SUCCESS'){{setTimeout(()=>window.close(), 2500);}}</script></body></html>"""
+</div><script>if({'true' if msg == 'SUCCESS' else 'false'}){{setTimeout(()=>window.close(), 2500);}}</script></body></html>"""
             body = html.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1374,7 +1350,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             try:
                 import importlib
                 global feeder
-                feeder = importlib.reload(feeder)
                 r = feeder.library_action(BASE, str(body.get("action") or ""), body.get("names"), body.get("cores"))
             except Exception as e:  # noqa: BLE001
                 r = {"ok": False, "error": str(e)}
@@ -1386,7 +1361,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             try:
                 import importlib
                 import agents.hongguo_bridge as hg
-                hg = importlib.reload(hg)
                 try:
                     max_cores = int(body.get("max_cores") or 16)
                 except (TypeError, ValueError):
@@ -1401,7 +1375,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             try:
                 import importlib
                 import engines.title_mt as tmt
-                tmt = importlib.reload(tmt)
                 items = list(body.get("items") or [])
                 self._json(200, tmt.translate_titles(items))
             except Exception as e:  # noqa: BLE001
@@ -1422,7 +1395,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/cut-sample":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             name = str(body.get("name") or "").strip()
             title_vi = str(body.get("title_vi") or "").strip()
             start_sec = int(body.get("start_sec") or 60)
@@ -1433,7 +1405,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/enqueue-test":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             name = str(body.get("name") or "").strip()
             title_vi = str(body.get("title_vi") or "").strip()
             sample_path = str(body.get("sample_path") or "").strip()
@@ -1444,7 +1415,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/test-url":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             name = str(body.get("name") or "").strip()
             url = str(body.get("url") or body.get("video_id") or "").strip()
             r = lib_check.test_library_by_url(name, url)
@@ -1453,7 +1423,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/clear-samples":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             older = float(body.get("older_than_hours") or 0)
             r = lib_check.clear_samples(older_than_hours=older)
             self._json(200, r)
@@ -1461,7 +1430,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/scan-queue":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             check_live = bool(body.get("check_live", True))
             r = lib_check.scan_all_lib_from_yt_queue(check_live=check_live)
             self._json(200 if r.get("ok") else 400, r)
@@ -1476,7 +1444,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/library/batch-test":
             import tools.lib_check as lib_check
             import importlib
-            lib_check = importlib.reload(lib_check)
             names = body.get("names")
             limit = int(body.get("limit") or 50)
             privacy = str(body.get("privacy") or "unlisted")
@@ -1504,8 +1471,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             import tools.lib_check as lib_check
             import agents.test_channel as test_channel
             import importlib
-            lib_check = importlib.reload(lib_check)
-            test_channel = importlib.reload(test_channel)
             name = str(body.get("name") or "").strip()
             title_vi = str(body.get("title_vi") or "").strip()
             auto_delete = bool(body.get("auto_delete", False))
@@ -1522,8 +1487,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             import tools.lib_check as lib_check
             import agents.test_channel as test_channel
             import importlib
-            lib_check = importlib.reload(lib_check)
-            test_channel = importlib.reload(test_channel)
             names = body.get("names")
             title_vi_map = body.get("title_vi_map")
             limit = int(body.get("limit") or 500)
@@ -1549,8 +1512,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             import tools.lib_check as lib_check
             import agents.test_channel as test_channel
             import importlib
-            lib_check = importlib.reload(lib_check)
-            test_channel = importlib.reload(test_channel)
             name = str(body.get("name") or "").strip()
             res = test_channel.recheck_single(name)
             self._json(200 if res.get("ok") else 400, res)
@@ -1558,7 +1519,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/test-channel/recheck-pending":
             import agents.test_channel as test_channel
             import importlib
-            test_channel = importlib.reload(test_channel)
             force = bool(body.get("force", False))
             res = test_channel.check_and_process_pending_rechecks(force=force)
             self._json(200, {"ok": True, "count": len(res), "results": res})
@@ -1593,7 +1553,7 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/films/combine":
             try:
                 import importlib
-                feeder_mod = importlib.reload(feeder)
+                feeder_mod = feeder
                 job_ids = body.get("job_ids") or []
                 custom_title_vi = body.get("title_vi")
                 auto_publish = bool(body.get("auto_publish", False))
@@ -1622,7 +1582,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/films/check-block":
             import engines.check_block as check_block
             import importlib
-            check_block = importlib.reload(check_block)
             job_ids = body.get("job_ids")
             if not job_ids and body.get("job_id"):
                 job_ids = [body.get("job_id")]
@@ -1638,7 +1597,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path == "/films/check-block-all":
             import engines.check_block as check_block
             import importlib
-            check_block = importlib.reload(check_block)
             rows = film_db.query(status="uploaded", limit=200)
             results = []
             for row in rows:
@@ -1650,7 +1608,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path in ("/meta/generate", "/api/meta/generate"):
             import agents.meta_studio as meta_studio
             import importlib
-            meta_studio = importlib.reload(meta_studio)
             r = meta_studio.generate_metadata(
                 title_vi=str(body.get("title_vi") or ""),
                 title_zh=str(body.get("title_zh") or ""),
@@ -1664,7 +1621,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path in ("/meta/generate-title", "/api/meta/generate-title"):
             import agents.meta_studio as meta_studio
             import importlib
-            meta_studio = importlib.reload(meta_studio)
             job_id = str(body.get("job_id") or "").strip()
             series_name = str(body.get("series_name") or body.get("title_vi") or body.get("title") or "").strip()
             title_zh = str(body.get("title_zh") or body.get("title") or "").strip()
@@ -1688,7 +1644,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
         if path in ("/meta/thumbnail", "/api/meta/thumbnail"):
             import agents.meta_studio as meta_studio
             import importlib
-            meta_studio = importlib.reload(meta_studio)
             try:
                 poster_src = body.get("poster_url") or body.get("poster_path")
                 if not poster_src and body.get("poster_name"):
@@ -1732,8 +1687,6 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
             import agents.canva_client as canva_client
             import agents.meta_studio as meta_studio
             import importlib
-            canva_client = importlib.reload(canva_client)
-            meta_studio = importlib.reload(meta_studio)
             title = str(body.get("title") or "Thumbnail YouTube").strip()
             poster_name = body.get("poster_name") or ""
             thumb_filename = body.get("thumb_filename") or ""
@@ -1826,66 +1779,13 @@ button{{background:#7d2ae8;color:#fff;border:none;padding:10px 20px;border-radiu
                 self._json(200, {"ok": True, "scanned": res})
             return
         if path in ("/meta/ai-image", "/api/meta/ai-image"):
-            import agents.meta_studio as meta_studio
-            import importlib
-            meta_studio = importlib.reload(meta_studio)
-            prompt = str(body.get("prompt") or "").strip()
-            job_id = str(body.get("job_id") or f"gen_{int(time.time())}").strip()
-            hook_1 = str(body.get("hook_1") or body.get("hook_text_1") or "").strip()
-            hook_2 = str(body.get("hook_2") or body.get("hook_text_2") or "").strip()
-            badge = str(body.get("badge") or body.get("badge_text") or "TRỌN BỘ THUYẾT MINH").strip()
-            sub = str(body.get("sub") or body.get("sub_text") or "").strip()
-            style = str(body.get("style") or "fire_gold").strip()
-            poster_name = str(body.get("poster_name") or "").strip()
-
-            if not prompt:
-                self._json(400, {"ok": False, "error": "Thiếu prompt"})
-                return
-            img_bytes = meta_studio.generate_ai_image(
-                prompt,
-                timeout=300,
-                job_id=job_id,
-                poster_name=poster_name,
-            )
-            if not img_bytes:
-                self._json(500, {"ok": False, "error": "Không sinh được ảnh (timeout/lỗi GPT local :3377 hoặc Aurora)"})
-                return
-
-            # 1. Lưu bản Raw AI chất lượng gốc
-            raw_ai_name = f"thumb_{job_id}_ai_raw.png"
-            raw_p = meta_studio.THUMB_DIR / raw_ai_name
-            raw_p.write_bytes(img_bytes)
-
-            # 2. Xử lý chuẩn 16:9 (1280x720) cho YouTube Master Thumbnail
-            # Aurora DALL-E 3 đã vẽ trực tiếp chữ thư pháp 3D lửa và hiệu ứng hoàng tráng.
-            # TUYỆT ĐỐI KHÔNG dùng Pillow phủ đen 58% hay đè font văn phòng lên làm nát artwork AI.
-            jpg_name = f"thumb_{job_id}.jpg"
+            from services import ui_tools
             try:
-                from PIL import Image
-                import io
-                im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-                tw, th = 1280, 720
-                ratio = im.width / max(im.height, 1)
-                target_ratio = tw / th
-                if ratio > target_ratio:
-                    new_w = int(im.height * target_ratio)
-                    im = im.crop(((im.width - new_w) // 2, 0, (im.width + new_w) // 2, im.height))
-                elif ratio < target_ratio:
-                    new_h = int(im.width / target_ratio)
-                    im = im.crop((0, (im.height - new_h) // 2, im.width, (im.height + new_h) // 2))
-                im = im.resize((tw, th), Image.Resampling.LANCZOS)
-                im.save(meta_studio.THUMB_DIR / jpg_name, format="JPEG", quality=95, optimize=True)
-            except Exception as e_proc:
-                print(f"[meta] Lỗi resize ảnh AI: {e_proc}, ghi trực tiếp bytes", flush=True)
-                (meta_studio.THUMB_DIR / jpg_name).write_bytes(img_bytes)
-
-            self._json(200, {
-                "ok": True,
-                "filename": jpg_name,
-                "raw_ai_filename": raw_ai_name,
-                "url": f"/meta/thumbnail?file={jpg_name}",
-                "raw_url": f"/meta/thumbnail?file={raw_ai_name}",
-            })
+                self._json(200, ui_tools.ai_image(body if isinstance(body, dict) else {}))
+            except ValueError as e:
+                self._json(400, {"ok": False, "error": str(e)})
+            except Exception as e:  # noqa: BLE001
+                self._json(500, {"ok": False, "error": str(e)})
             return
         # Merge parts (job đã làm / split)
         try:
@@ -2205,14 +2105,15 @@ class _ExclusiveHTTPServer(ThreadingHTTPServer):
 
 def _single_instance_lock():
     """Khoá 1 bản / cổng; trả file handle (giữ sống tới khi thoát) hoặc None nếu đã có bản khác."""
-    try:
-        import msvcrt
-    except ImportError:
-        return True
     fh = open(Path(__file__).resolve().parents[1] / f".sidecar_{CTRL_PORT}.lock", "a+")
     fh.seek(0)
     try:
-        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:   # fix 2026-11-14: trước đây ngoài Windows trả True (không khoá) → 2 sidecar cùng cổng không bị chặn
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         fh.close()
         return None
@@ -2237,6 +2138,12 @@ def _apply_instance(argv: list[str]) -> str | None:
     if name:
         from core.instance import load as _load_instance
         _load_instance(name).apply_env()
+        # F2 (2026-11-29): hongguo_bridge đã import TRƯỚC apply_env → đổi đường hàng gộp / cache sang instance này
+        try:
+            from agents import hongguo_bridge as _hgb
+            _hgb.rebind_instance_paths()
+        except Exception as e:  # noqa: BLE001
+            print(f"[sidecar] đổi đường hàng gộp Hongguo theo instance lỗi: {e}", flush=True)
     BASE = _server_base()
     CTRL_PORT = _sidecar_port()
     return name or os.getenv("PINELINE_INSTANCE")

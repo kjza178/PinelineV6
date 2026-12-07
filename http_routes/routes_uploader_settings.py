@@ -18,7 +18,9 @@ try:  # machine-config 11-11: key phụ thuộc máy (cổng/thư mục) — V5/
     from core import machine as _machine
 except ImportError:  # pragma: no cover
     import machine as _machine  # type: ignore
+import html as _html
 import json
+import re
 import os
 import subprocess
 import sys
@@ -78,7 +80,7 @@ def get_all_settings():
         "LLM_MODEL": config.get("LLM_MODEL") or "local",
         "TRANSLATE_MODEL": config.get("TRANSLATE_MODEL") or "local",
         "REVIEW_MODEL": config.get("REVIEW_MODEL") or "local",
-        "AGENT_MODEL": config.get("AGENT_MODEL") or "ollama/gemma4:31b-cloud",
+        "AGENT_MODEL": config.get("AGENT_MODEL") or "local",
         "AGENT_FALLBACK_MODEL": config.get("AGENT_FALLBACK_MODEL") or "openclaw",
         "AGENT_BASE_URL": config.get("AGENT_BASE_URL") or "",
         "AGENT_API_KEY": config.get("AGENT_API_KEY") or "",
@@ -106,6 +108,14 @@ def get_all_settings():
         "telegram": tele_dict,
         "tts": tts_dict,
     }
+
+
+_EXEC_KEY_RE = re.compile(r"(_CMD|_COMMAND|_PY|_PYTHON|_EXE|_BIN|_ARGS|_SCRIPT|_SHELL)$|^MODEL_START|^PYTHON", re.I)
+
+
+def is_exec_key(k: str) -> bool:
+    """Key cấu hình quyết định chương trình/lệnh được chạy (MODEL_START_CMD, VIENEU_PY, HG_LIC_ACTIVATE_EXE…)."""
+    return bool(_EXEC_KEY_RE.search(str(k).strip()))
 
 
 @router.post("/api/settings")
@@ -146,13 +156,24 @@ def update_settings(payload: Dict[str, Any] = Body(...)):
             if k in tt:
                 updates[k] = str(tt[k]).strip()
 
-    # Nếu người dùng gửi trực tiếp phẳng các key
+    # Nếu người dùng gửi trực tiếp phẳng các key — trừ key quyết định LỆNH/CHƯƠNG TRÌNH được chạy (ghi được qua HTTP
+    # = chạy lệnh tuỳ ý). Các key này chỉ sửa tay trong pineline.config.json.
+    rejected = []
     for k, v in payload.items():
         if k not in ("storage", "ai", "telegram", "tts") and isinstance(v, (str, int, float, bool)):
+            if is_exec_key(k):
+                rejected.append(k)
+                continue
             updates[k] = str(v).strip() if isinstance(v, str) else v
+    if rejected:
+        print(f"[settings] từ chối ghi key chạy lệnh qua HTTP: {rejected}", flush=True)
 
     cfg = config.save_config(updates)
-    return {"ok": True, "message": "Đã lưu cài đặt thành công!", "updated_keys": list(updates.keys())}
+    out = {"ok": True, "message": "Đã lưu cài đặt thành công!", "updated_keys": list(updates.keys())}
+    if rejected:
+        out["rejected_keys"] = rejected
+        out["message"] += f" (bỏ qua {len(rejected)} key chạy lệnh — sửa tay trong pineline.config.json)"
+    return out
 
 
 @router.post("/api/settings/test-telegram")
@@ -196,8 +217,13 @@ def test_llm_conn(payload: Dict[str, Any] = Body(...)):
     """Thử gửi 1 prompt nhỏ đến LLM để đo độ trễ và kiểm tra model."""
     import urllib.request
 
-    base_url = str(payload.get("base_url") or config.get("LLM_BASE_URL") or "http://127.0.0.1:8083/v1").rstrip("/")
-    api_key = str(payload.get("api_key") or config.get("LLM_API_KEY") or "sk-local").strip()
+    saved_base = str(config.llm_settings()["base"]).rstrip("/")                      # config: đã lọc LAN
+    base_url = str(payload.get("base_url") or saved_base).rstrip("/")
+    api_key = str(payload.get("api_key") or "").strip()
+    if not api_key:
+        from engines.providers._openai import same_host
+        # Key đã lưu chỉ gửi tới đúng địa chỉ đã lưu — base_url lạ không kèm key → không rò key (SSRF)
+        api_key = (str(config.get("LLM_API_KEY") or "") if same_host(base_url, saved_base) else "") or "sk-local"
     model = str(payload.get("model") or config.get("LLM_MODEL") or "local").strip()
 
     t0 = time.time()
@@ -475,16 +501,38 @@ def uploader_save_settings(payload: Dict[str, Any] = Body(...)):
 @router.get("/api/auto-publish/config")
 @router.get("/auto-publish/config")
 def auto_publish_get_config():
+    import os
+
     import agents.auto_publisher as auto_publisher
-    return {"ok": True, "config": auto_publisher.load_config()}
+    # 2026-11-27: tự đăng = (cờ instance auto_publish HOẶC công tắc app AUTO_PUBLISH) VÀ config.enabled. Công tắc trong
+    # app luôn bật/tắt được (trước: instance v6 tắt → công tắc bị khoá).
+    from core.config import get as _g
+    flag = os.getenv("PINELINE_FLAG_AUTO_PUBLISH")
+    inst = True if flag is None else flag.strip().lower() in ("1", "true", "yes", "on")
+    app_on = str(_g("AUTO_PUBLISH") or "").strip().lower() in ("1", "true", "yes", "on")
+    cfg = auto_publisher.load_config()
+    return {"ok": True, "config": cfg, "instance_on": inst, "app_on": app_on,
+            "effective": bool((inst or app_on) and cfg.get("enabled", True)),
+            "upload_concurrency": auto_publisher.upload_concurrency()}
 
 
 @router.post("/api/auto-publish/config")
 @router.post("/auto-publish/config")
 def auto_publish_save_config(body: dict):
     import agents.auto_publisher as auto_publisher
-    cfg = auto_publisher.save_config(body)
-    return {"ok": True, "config": cfg}
+    b = dict(body or {})
+    if "enabled" in b:          # công tắc «Tự đăng» trong app → AUTO_PUBLISH (không cần sửa instances/*.json)
+        from core.config import save_config
+        save_config({"AUTO_PUBLISH": "1" if b.get("enabled") else None})
+    if "upload_concurrency" in b:   # 2026-11-30: số video đăng cùng lúc (1–4) → YT_UPLOAD_CONCURRENCY
+        from core.config import save_config
+        try:
+            n = max(1, min(int(b.pop("upload_concurrency")), 4))
+        except (TypeError, ValueError):
+            return JSONResponse({"ok": False, "error": "số video đăng cùng lúc phải là 1–4"}, status_code=400)
+        save_config({"YT_UPLOAD_CONCURRENCY": str(n)})
+    cfg = auto_publisher.save_config(b)
+    return {"ok": True, "config": cfg, "effective": auto_publish_get_config()["effective"]}
 
 
 @router.post("/api/auto-publish/trigger")
@@ -513,6 +561,20 @@ def auto_publish_trigger(body: dict):
         return res
     code = 400 if res.get("refused_oversized") else 500
     return JSONResponse(res, status_code=code)
+
+
+@router.post("/api/auto-publish/skip-current")
+@router.post("/auto-publish/skip-current")
+async def auto_publish_skip_current(request: Request):
+    """Bỏ qua video đang đăng TRONG server (auto_publisher) — port V2 2026-11-21. 2026-11-30 (đăng song song):
+    body {job_id?, account_id?} → chỉ lượt đó; không body = mọi lượt đang đăng."""
+    import agents.auto_publisher as auto_publisher
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001 — không body
+        b = {}
+    b = b if isinstance(b, dict) else {}
+    return auto_publisher.request_skip_upload(str(b.get("job_id") or "") or None, str(b.get("account_id") or "") or None)
 
 
 @router.post("/api/auto-publish/scan")
@@ -587,7 +649,7 @@ def canva_callback(code: str = "", state: str = ""):
         """
         return HTMLResponse(html)
     except Exception as e:
-        return HTMLResponse(f"<h3>❌ Lỗi xác thực Canva: {e}</h3><br><a href='/films/ui'>Quay lại</a>", status_code=500)
+        return HTMLResponse(f"<h3>❌ Lỗi xác thực Canva: {_html.escape(str(e))}</h3><br><a href='/films/ui'>Quay lại</a>", status_code=500)
 
 
 @router.post("/canva/config")
@@ -613,7 +675,8 @@ def canva_create(body: dict):
 
     thumb_bytes = None
     if thumb_filename:
-        thumb_path = meta_studio.THUMB_DIR / thumb_filename
+        # chỉ tên file trong THUMB_DIR — chặn "../../pineline.config.json" (đọc file tuỳ ý rồi đẩy lên Canva)
+        thumb_path = meta_studio.THUMB_DIR / Path(str(thumb_filename).replace("\\", "/")).name
         if thumb_path.is_file():
             try:
                 thumb_bytes = thumb_path.read_bytes()

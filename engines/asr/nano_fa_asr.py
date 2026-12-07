@@ -147,6 +147,8 @@ def align_nano_with_fa(
                 )
             except Exception as e:
                 meta["n_fa_fail"] += 1
+                print(f"[{ENGINE}] FA cửa sổ {wi + 1}/{n_win} @{st:.0f}s lỗi: {type(e).__name__}: {e} "
+                      f"→ giữ mốc VAD", flush=True)
                 continue
 
             if not results or not results[0].items:
@@ -156,7 +158,7 @@ def align_nano_with_fa(
             items = results[0].items
             flat = []
             for it in items:
-                t = (it.text or "").replace(" ", "")
+                t = _align_chars(it.text or "")
                 for ch in t:
                     flat.append((ch, float(it.start_time) + ss, float(it.end_time) + ss))
 
@@ -165,20 +167,7 @@ def align_nano_with_fa(
                 continue
 
             # Phân bổ timestamp chi tiết cho từng câu trong window
-            cursor = 0
-            for ii in w["indices"]:
-                raw = (out[ii].get("text") or "").replace(" ", "")
-                nch = max(len(raw), 1)
-                chunk = flat[cursor: cursor + nch]
-                if len(chunk) < nch and cursor < len(flat):
-                    chunk = flat[cursor:]
-                cursor += nch
-                if not chunk:
-                    continue
-
-                out[ii]["start"] = round(chunk[0][1], 3)
-                out[ii]["end"] = round(max(chunk[-1][2], out[ii]["start"] + 0.15), 3)
-                out[ii]["align"] = "forced_align"
+            _assign_times(out, w["indices"], flat)
 
             meta["n_fa_ok"] += 1
             if on_progress and (wi % 10 == 0 or wi + 1 == n_win):
@@ -199,6 +188,54 @@ def align_nano_with_fa(
             out[i]["end"] = round(out[i]["start"] + 0.2, 3)
 
     return out, meta
+
+
+def _assign_times(out: list[dict], indices: list[int], flat: list[tuple[str, float, float]]) -> None:
+    """Chia chuỗi (chữ, start, end) của cửa sổ cho từng câu theo số chữ căn được (C4: không đếm dấu câu)."""
+    cursor = 0
+    for ii in indices:
+        # C4 (2026-11-29): đếm theo chữ CĂN ĐƯỢC (bỏ dấu câu / khoảng trắng / ký hiệu) — ForcedAligner không trả
+        # mốc cho dấu câu; trước đếm cả «，。！？» → con trỏ trôi trước, câu sau nhận mốc của chữ phía sau.
+        raw = _align_chars(out[ii].get("text") or "")
+        nch = max(len(raw), 1)
+        chunk = flat[cursor: cursor + nch]
+        if len(chunk) < nch and cursor < len(flat):
+            chunk = flat[cursor:]
+        cursor += nch
+        if not chunk:
+            continue
+        out[ii]["start"] = round(chunk[0][1], 3)
+        out[ii]["end"] = round(max(chunk[-1][2], out[ii]["start"] + 0.15), 3)
+        out[ii]["align"] = "forced_align"
+
+
+def _nano_reusable(work_dir: Path, wav: Path) -> bool:
+    """C6 (2026-11-29): dùng lại asr.fun_nano.json CHỈ khi lượt Nano trước XONG trọn (progress status=done — lượt lỗi
+    cũng để lại file dở) và cùng audio.wav (đổi nguồn / tách lại audio → chữ ký khác). Trước: có file là dùng."""
+    side = Path(work_dir) / "asr.fun_nano.json"
+    prog = Path(work_dir) / "asr.fun_nano.progress.json"
+    if not side.exists():
+        return False
+    try:
+        p = json.loads(prog.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"[{ENGINE}] không đọc được {prog.name} ({e}) → chạy lại Nano", flush=True)
+        return False
+    if p.get("status") != "done":
+        print(f"[{ENGINE}] lượt Nano trước chưa xong ({p.get('status')}) → chạy lại Nano", flush=True)
+        return False
+    from engines.asr.fun_asr_nano import audio_sig
+    sig = p.get("audio_sig")
+    if sig is not None and sig != audio_sig(wav):
+        print(f"[{ENGINE}] audio.wav đã đổi so với lượt Nano trước → chạy lại Nano", flush=True)
+        return False
+    return True
+
+
+def _align_chars(text: str) -> str:
+    """Chữ có mốc thời gian khi căn (bỏ dấu câu P*, ký hiệu S*, khoảng trắng Z*, điều khiển C*)."""
+    import unicodedata
+    return "".join(ch for ch in str(text) if unicodedata.category(ch)[0] not in "PSZC")
 
 
 def run_nano_fa(
@@ -241,7 +278,7 @@ def run_nano_fa(
     try:
         # Bước 1: Fun-ASR-Nano nhận diện văn bản sạch
         nano_sidecar = work_dir / "asr.fun_nano.json"
-        need_nano = force or not nano_sidecar.exists()
+        need_nano = force or not _nano_reusable(work_dir, wav)
         if need_nano:
             if not is_side:
                 _prog(10, "Bước 1/2: Fun-ASR-Nano nhận diện văn bản…")
@@ -252,6 +289,11 @@ def run_nano_fa(
             raise RuntimeError(f"Thiếu file kết quả Fun-ASR-Nano: {nano_sidecar}")
 
         raw_nano = json.loads(nano_sidecar.read_text(encoding="utf-8"))
+        # 2026-12-03: gỡ câu lặp do vùng đệm/chồng lấn của Nano TRƯỚC khi căn mốc (chữ thừa không có tiếng làm
+        # ForcedAligner ép câu còn 0.07 s và trôi mốc câu bên cạnh). Áp cả cho asr.fun_nano.json cũ (chạy lại ASR
+        # job cũ chỉ tốn bước căn mốc).
+        from engines.asr.overlap_dedupe import dedupe_rows
+        raw_nano, dd_info = dedupe_rows(raw_nano, "text", label=f"[{ENGINE}]")
         print(f"[{ENGINE}] Đã nạp {len(raw_nano)} câu từ Fun-ASR-Nano. Bắt đầu ForcedAlign…", flush=True)
 
         # Bước 2: Direct Forced Alignment ghim mốc trực tiếp
@@ -303,6 +345,7 @@ def run_nano_fa(
                 STAGE, asr_path=str(asr_path), audio_path=str(wav),
                 n_segments=n, language="zh", model=MODEL_ID, engine=ENGINE,
                 asr_engine=ENGINE, fa_ok=fa_meta.get("n_fa_ok", 0),
+                dedupe_drop=dd_info.get("n_drop", 0), dedupe_trim=dd_info.get("n_trim", 0),
                 sec=dur_sec,
             )
         print(f"[ok] {ENGINE}: Hoàn tất {n} câu (FA ok={fa_meta.get('n_fa_ok', 0)}/{fa_meta.get('n_windows', 0)}) trong {dur_sec}s → {asr_path}")

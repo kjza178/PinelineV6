@@ -1,11 +1,12 @@
 """
-llm.py — Gọi LLM qua 9router API (tương thích chuẩn OpenAI).
+llm.py — Gọi LLM. Đường đi theo tiền tố model: deepseek/… alibaba/… (engines/providers), chatgpt/… aurora/… (Aurora),
+local/… (Ollama), llama/… hoặc "local" (llama-server :8083). V6 không còn dùng 9router.
 
 Cấu hình qua config.json / pineline.config.json (LLM_* / TRANSLATE_MODEL / REVIEW_MODEL: file config thắng env):
-    LLM_BASE_URL   mặc định http://192.168.31.247:20128/v1
+    LLM_BASE_URL   mặc định http://127.0.0.1:8083/v1 (llama-server local)
     LLM_API_KEY    (chỉ đặt trong pineline.config.json — không ghi key vào code/.bat)
-    LLM_MODEL      ollama/gemma4:31b-cloud
-    TRANSLATE_MODEL ollama/gemma4:31b-cloud
+    LLM_MODEL      local
+    TRANSLATE_MODEL local
 """
 from __future__ import annotations
 
@@ -41,13 +42,32 @@ try:
 except Exception:  # noqa: BLE001
     pass
 
-BASE_URL = os.getenv("LLM_BASE_URL", "http://192.168.31.247:20128/v1").rstrip("/")
-API_KEY = os.getenv("LLM_API_KEY", "")
-MODEL = os.getenv("LLM_MODEL", "ollama/gemma4:31b-cloud")
+BASE_URL = "http://127.0.0.1:8083/v1"   # 2026-11-21: chỉ còn AI trên máy (LLAMA_BASE_URL); LLM_BASE_URL (9router) bỏ
+API_KEY = "sk-local"
+MODEL = "local"
 
 # LLM LOCAL:
 # 1. Ollama :11434 (tiền tố "local/")
-LOCAL_BASE_URL = os.getenv("LOCAL_LLM_BASE_URL", "http://127.0.0.1:11434/v1").rstrip("/")
+LOCAL_BASE_URL = os.getenv("LOCAL_LLM_BASE_URL", "http://127.0.0.1:11434/v1").rstrip("/")   # giá trị lúc import (tương thích)
+
+
+def _ollama_base() -> str:
+    """Ollama LÚC GỌI: Cài đặt → AI dịch → AI trên máy (OLLAMA_BASE_URL) > env LOCAL_LLM_BASE_URL > :11434 (core/local_ai)."""
+    try:
+        from core import local_ai
+        return _machine.no_lan("OLLAMA_BASE_URL", local_ai.value("ollama_url"), "http://127.0.0.1:11434/v1")
+    except Exception as e:  # noqa: BLE001
+        print(f"[llm] đọc địa chỉ Ollama lỗi: {e} → {LOCAL_BASE_URL}", flush=True)
+        return LOCAL_BASE_URL
+
+
+def _thinking() -> bool:
+    try:
+        from core import local_ai
+        return bool(local_ai.value("thinking"))
+    except Exception as e:  # noqa: BLE001
+        print(f"[llm] đọc LLM_ENABLE_THINKING lỗi: {e}", flush=True)
+        return (os.getenv("LLM_ENABLE_THINKING") or "").strip() in ("1", "true", "yes")
 LOCAL_PREFIX = "local/"
 
 # 2. llama-server :8083 (OpenAI-compatible siêu tốc GGUF)
@@ -57,6 +77,12 @@ LLAMA_BASE_URL = _machine.llama_base_url()  # machine-config: LLAMA_BASE_URL > L
 class LLMUnavailable(RuntimeError):
     """Không gọi được LLM (mất mạng / sai key / 429-5xx kéo dài). Caller phải DỪNG stage,
     không được coi như câu rỗng rồi chia lô / để trống."""
+
+
+def _too_long(text: str | None) -> bool:
+    """Thông điệp «nội dung quá dài / vượt context» (Aurora hay trả kèm 500) — engines.cloud_retry.PAYLOAD_TOO_LARGE_RE."""
+    from engines.cloud_retry import PAYLOAD_TOO_LARGE_RE
+    return bool(PAYLOAD_TOO_LARGE_RE.search(text or ""))
 
 
 def _settings() -> tuple[str, str, str]:
@@ -98,7 +124,7 @@ def get_llama_models(llama_base: str | None = None) -> list[str]:
 
 def get_ollama_models(ollama_base: str | None = None) -> list[str]:
     """Lấy danh sách model trên Ollama (:11434)."""
-    base = (ollama_base or LOCAL_BASE_URL).rstrip("/")
+    base = (ollama_base or _ollama_base()).rstrip("/")
     api_url = f"{base[:-3]}/api/tags" if base.endswith("/v1") else f"{base}/api/tags"
     try:
         r = requests.get(api_url, timeout=2)
@@ -144,7 +170,18 @@ def list_available_models() -> dict:
                 "label": f"{om} (Ollama)",
                 "source": "ollama",
             })
-    # 3. Model config
+    # 3. Nhà cung cấp API (engines/providers) — chỉ nhà đã có key, tên lấy lần gần nhất từ GET /models
+    #    (không gọi mạng ở đây; danh sách nạp bằng nút «Lấy danh sách model» trong Cài đặt AI)
+    try:
+        from engines import providers as _providers
+        for p in _providers.all_providers():
+            if not p.configured():
+                continue
+            for pm in _providers.cached_models(p)[1]:
+                out.append({"id": f"{p.name}/{pm}", "label": f"{pm} ({p.label})", "source": p.name})
+    except Exception as e:  # noqa: BLE001
+        print(f"[llm] liệt kê model nhà cung cấp lỗi: {e}", flush=True)
+    # 4. Model config
     if def_model and not any(x["id"] == def_model for x in out):
         out.append({
             "id": def_model,
@@ -255,7 +292,18 @@ def _chatgpt_chat(
             candidates.append(alt)
 
     last_err: Exception | None = None
+    # B4 (2026-11-29): Aurora treo → trước: 4 model × N base × 3 lần × timeout ≈ tới ~3 giờ giữ 1 lô, rồi lặng lẽ
+    # đổi gpt-6 → mini. Nay: tổng thời gian ≤ AURORA_TOTAL_TIMEOUT_SEC (mặc định max(2×timeout, 600 s)); timeout / mất
+    # kết nối là lỗi của MÁY CHỦ → không đổi sang model khác (chỉ đổi model khi model đó trả rỗng / lỗi riêng).
+    try:
+        total = float(os.environ.get("AURORA_TOTAL_TIMEOUT_SEC") or 0) or max(2.0 * float(timeout or 60), 600.0)
+    except ValueError:
+        total = max(2.0 * float(timeout or 60), 600.0)
+    deadline = time.time() + total
+    server_down = False
     for chosen in candidates:
+        if server_down or time.time() >= deadline:
+            break
         payload: dict = {
             "model": chosen,
             "messages": messages,
@@ -271,15 +319,21 @@ def _chatgpt_chat(
             if key:
                 headers["Authorization"] = f"Bearer {key}"
             for attempt in range(max(1, min(retries, 3))):
+                if time.time() >= deadline:
+                    print(f"[llm] chatgpt: quá {total:.0f}s tổng (AURORA_TOTAL_TIMEOUT_SEC) — dừng thử", flush=True)
+                    break
                 try:
-                    r = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                    r = requests.post(url, headers=headers, json=payload,
+                                      timeout=max(5.0, min(float(timeout or 60), deadline - time.time())))
                     if r.status_code in (401, 403) and key:
                         # thử lại không token (Aurora pool nội bộ)
                         headers.pop("Authorization", None)
                         key = ""
                         continue
-                    # 413/400/422 = payload quá lớn hoặc request không hợp lệ — retry cùng body vô ích
-                    if r.status_code in (400, 413, 422):
+                    # 413/400/422 = payload quá lớn hoặc request không hợp lệ — retry cùng body vô ích.
+                    # Port V2 2026-12-02: Aurora trả 500 «message you submitted was too long» → cũng no-retry
+                    # (trước: thử 3 lần × mọi model dự phòng với cùng nội dung quá dài).
+                    if r.status_code in (400, 413, 422) or (r.status_code >= 400 and _too_long(r.text)):
                         raise LLMUnavailable(
                             f"Aurora/ChatGPT {r.status_code} (no-retry): {r.text[:300]}"
                         )
@@ -298,17 +352,27 @@ def _chatgpt_chat(
                 except Exception as e:  # noqa: BLE001
                     # HTTPError/Response với status client-error → không retry cùng payload
                     sc = getattr(getattr(e, "response", None), "status_code", None)
-                    if sc in (400, 413, 422):
-                        raise LLMUnavailable(f"Aurora/ChatGPT {sc} (no-retry): {e}") from e
+                    if sc in (400, 413, 422) or _too_long(str(e)):
+                        raise LLMUnavailable(f"Aurora/ChatGPT {sc or 413} (no-retry): {e}") from e
                     last_err = e
+                    if isinstance(e, (requests.Timeout, requests.ConnectionError)):
+                        server_down = True
                     wait = min(2 ** attempt, 6)
                     print(f"[llm] chatgpt lỗi {base} {chosen} ({attempt + 1}): {e} — {wait}s", flush=True)
                     time.sleep(wait)
+        if server_down and chosen != m:
+            break
+    if server_down:
+        print(f"[llm] chatgpt: máy chủ Aurora không trả lời (timeout / mất kết nối) — không đổi sang model khác",
+              flush=True)
     raise LLMUnavailable(f"Aurora/ChatGPT thất bại: {last_err} — {_machine.aurora_missing_hint()}")
 
 
-def aurora_upload_file(path: str | Path, purpose: str = "assistants") -> dict:
+def aurora_upload_file(path: str | Path, purpose: str = "assistants", account_id: str | None = None) -> dict:
     """Upload file lên Aurora `POST /v1/files` (cần ChatGPT access_token thật).
+
+    account_id (2026-12-07): gửi X-Aurora-Account-Id để upload vào ĐÚNG account đó (cần Aurora đã vá cho /v1/files
+    tôn trọng header — bản gốc bỏ qua và xoay pool). Người gọi phải tự so `account_id` trả về.
 
     Docs: https://github.com/aurora-develop/aurora/blob/main/API.md
     - Session/chat pool sống ≠ upload file được (cần OAuth access_token còn hạn).
@@ -342,6 +406,8 @@ def aurora_upload_file(path: str | Path, purpose: str = "assistants") -> dict:
             headers = {}
             if auth:
                 headers["Authorization"] = f"Bearer {auth}"
+            if account_id:
+                headers["X-Aurora-Account-Id"] = account_id
             try:
                 with path.open("rb") as f:
                     r = requests.post(
@@ -404,7 +470,7 @@ def _file_unread_response(text: str) -> bool:
 
 
 def chatgpt_chat_with_file(
-    file_id: str,
+    file_id: str | list[str],
     prompt: str,
     model: str | None = None,
     temperature: float = 0.1,
@@ -447,10 +513,8 @@ def chatgpt_chat_with_file(
             break
     if not m or m.lower() in ("auto", "default", "chatgpt", "aurora"):
         m = default_m or "auto"
-    content = [
-        {"type": "input_file", "file_id": file_id},
-        {"type": "text", "text": prompt},
-    ]
+    fids = [file_id] if isinstance(file_id, str) else [f for f in file_id if f]   # 2026-12-07: nhiều file
+    content = [{"type": "input_file", "file_id": f} for f in fids] + [{"type": "text", "text": prompt}]
     last_err: Exception | None = None
     unread_hits = 0
     for chosen in (m, "auto", "gpt-5-6-mini", "gpt-5-6"):
@@ -554,7 +618,8 @@ def _ollama_num_ctx() -> int:
     VRAM, Ollama offload ~nửa model sang CPU -> CPU 100% + chậm/timeout.
     Dịch lô chỉ cần ~4–8k token. Env LLM_NUM_CTX để chỉnh."""
     try:
-        return max(2048, int(os.getenv("LLM_NUM_CTX") or "8192"))
+        from core import local_ai
+        return max(2048, int(local_ai.value("num_ctx")))
     except ValueError:
         return 8192
 
@@ -563,7 +628,8 @@ def _ollama_chat(model, messages, temperature, max_tokens, json_mode, retries, t
     """Gọi Ollama qua endpoint GỐC /api/chat + TẮT thinking (think=False).
     LÝ DO: gemma4/qwen3... bật 'thinking' -> ngốn hết token cho phần suy nghĩ ->
     content JSON RỖNG (nhất là lô lớn). Endpoint OpenAI KHÔNG nhận 'think' nên phải native."""
-    base = LOCAL_BASE_URL[:-3] if LOCAL_BASE_URL.endswith("/v1") else LOCAL_BASE_URL
+    ob = _ollama_base()
+    base = ob[:-3] if ob.endswith("/v1") else ob
     url = f"{base}/api/chat"
     num_ctx = _ollama_num_ctx()
     # num_predict: trần sinh. 16384 trên lô lớn + ctx 128k = hàng phút/lô.
@@ -632,6 +698,13 @@ def chat(
     base, key, default_model = _settings()
     llama_base = _llama_base()
     m = (model or default_model or "").strip()
+    # Nhà cung cấp API riêng (engines/providers): deepseek/…, alibaba/… (qwen/…) — mỗi nhà một module.
+    from engines import providers as _providers
+    hit = _providers.resolve(m)
+    if hit is not None:
+        prov, bare = hit
+        return _providers.chat_text(prov, bare, messages, temperature=temperature, max_tokens=max_tokens,
+                                    json_mode=json_mode, retries=retries, timeout=timeout)
     if is_local(m):
         m = m[len(LOCAL_PREFIX):]
         ensure_ollama_model(m)                    # chưa pull -> tự pull (lần đầu)
@@ -660,26 +733,26 @@ def chat(
     is_llama = False
     is_cloud = False
 
-    # ollama/*-cloud (vd gemma4:31b-cloud) → 9router, KHÔNG nuốt vào :8083 dù LLM_BASE=local
+    # 2026-11-21: ollama/*-cloud (9router) bỏ hoàn toàn — chỉ còn nhà cung cấp / Aurora / AI trên máy.
     ml = m.lower()
     if ml.startswith("ollama/") or "-cloud" in ml or ml.endswith(":cloud"):
-        is_cloud = True
-        cloud_base = (_cfg_get("CLOUD_LLM_BASE_URL") or "").strip().rstrip("/")
-        cloud_key = (_cfg_get("CLOUD_LLM_API_KEY") or "").strip()
-        if not cloud_base:
-            cloud_base = _machine.cloud_llm_base_url()
-        if not cloud_key or cloud_key == "sk-local":
-            # fallback: LLM_* nếu đang trỏ 9router
-            if "20128" in (base or "") and key and key != "sk-local":
-                cloud_base, cloud_key = base, key
-            else:
-                raise LLMUnavailable(
-                    "REVIEW/cloud model cần CLOUD_LLM_API_KEY (9router) trong pineline.config.json"
-                )
-        target_base, target_key = cloud_base, cloud_key
-        print(f"[llm] cloud {m} via {target_base}", flush=True)
+        raise LLMUnavailable(
+            f"Model «{m}» cần router cloud (9router) — V6 không dùng. Chọn nhà cung cấp (deepseek/…, alibaba/…), "
+            "Aurora (chatgpt/…) hoặc AI trên máy (local) trong Cài đặt → AI."
+        )
+    target_base, target_key = llama_base, "sk-local"
+    is_cloud = False
 
     llama_active = get_llama_models(llama_base)
+
+    # B5 (2026-11-29): «<tiền tố>/<model>» mà tiền tố không phải nhà cung cấp nào (nhà tùy chỉnh đã xoá, JSON
+    # CUSTOM_PROVIDERS hỏng, gõ nhầm) → trước bị gửi NGẦM sang llama-server (dịch bằng model máy mà không ai biết).
+    if "/" in m and not m.lower().startswith(("llama/", "local/")) and m not in (llama_active or []):
+        pfx = m.split("/", 1)[0]
+        raise LLMUnavailable(
+            f"Model «{m}»: không có nhà cung cấp «{pfx}» (nhà tùy chỉnh đã xoá hoặc cấu hình hỏng?) — chọn lại model "
+            "trong Cài đặt → AI dịch."
+        )
 
     if is_cloud:
         pass  # đã set target_*
@@ -718,7 +791,7 @@ def chat(
     headers = {"Authorization": f"Bearer {target_key}", "Content-Type": "application/json"}
     # Gemma4/Qwen3 trên llama-server hay đốt hết max_tokens vào reasoning_content
     # -> content rỗng. Tắt thinking mặc định (có thể bật lại: LLM_ENABLE_THINKING=1).
-    enable_think = (os.getenv("LLM_ENABLE_THINKING") or "").strip() in ("1", "true", "yes")
+    enable_think = _thinking()
     payload: dict = {
         "model": m,
         "messages": messages,
@@ -794,7 +867,7 @@ def chat_with_meta(
     key = key or ("sk-local" if _is_loopback_base(base) else "")
     if not key:
         raise RuntimeError("Chưa set LLM_API_KEY")
-    enable_think = (os.getenv("LLM_ENABLE_THINKING") or "").strip() in ("1", "true", "yes")
+    enable_think = _thinking()
     payload = {
         "model": m[len(LOCAL_PREFIX):] if is_local(m) else m,
         "messages": messages,

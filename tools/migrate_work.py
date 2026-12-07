@@ -29,12 +29,15 @@ import psutil
 import requests
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "work"
 from core.instance import server_base as _server_base, server_port as _server_port, sidecar_url as _sidecar_url  # noqa: E402
+from core.instance import work_root_now as _work_root_now  # noqa: E402
 
-# V6 F4: mặc định theo instance (WORK_DIR / server / sidecar) — không cứng V2 (D:\…V2_work, :8801, :8802).
-DST = Path(sys.argv[1] if len(sys.argv) > 1 else (os.getenv("WORK_DIR") or "work_migrated"))
-OLD = ROOT / "work_old_migrated"
+# F9 (2026-11-29): nguồn = work root của INSTANCE (WORK_DIR / PINELINE_WORK_ROOT), không cứng ROOT/work. Trước: đích
+# mặc định = WORK_DIR = chính work của instance → chép work vào chính nó. Nay đích mặc định ROOT/work_migrated và
+# từ chối khi đích trùng / nằm trong nguồn.
+SRC = Path(_work_root_now(ROOT / "work"))
+DST = Path(sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "work_migrated"))
+OLD = SRC.with_name(SRC.name + "_old_migrated")
 BASE = _server_base()
 SIDECAR = _sidecar_url()
 LOG = ROOT / "migrate_work.log"
@@ -293,7 +296,14 @@ def start_services_and_requeue(pending: list[str], opts: dict, ap_was: bool) -> 
     return True
 
 
+def _same_or_inside(a: Path, b: Path) -> bool:
+    ra, rb = os.path.normcase(os.path.realpath(a)), os.path.normcase(os.path.realpath(b))
+    return ra == rb or ra.startswith(rb + os.sep)
+
+
 def main() -> None:
+    if _same_or_inside(DST, SRC):
+        raise SystemExit(f"đích {DST} trùng / nằm trong work hiện tại {SRC} — chọn thư mục khác")
     if SRC.is_junction() or SRC.is_symlink():
         log(f"work đã là junction → {os.path.realpath(SRC)}; không làm gì")
         return

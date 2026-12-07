@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from engines.loudness import aac_args as _aac_args  # audio encode chung với render (RENDER_AUDIO_BITRATE)
 
 # Chuẩn thời lượng lý tưởng mỗi part: 2.0h đến 2.5h (tối đa 3.0h)
 DEFAULT_TARGET_HOURS = 2.5
@@ -167,6 +168,49 @@ def find_best_cut_point(video_path: str | Path, target_cut_sec: float, search_ra
     return round(best_point, 3)
 
 
+def _format_start_time(video_path: str | Path) -> float:
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=start_time", "-of", "json", str(video_path)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
+    try:
+        return float(json.loads(r.stdout or "{}").get("format", {}).get("start_time") or 0.0)
+    except (ValueError, TypeError) as e:
+        print(f"[split_parts] không đọc được start_time ({video_path}): {e}", flush=True)
+        return 0.0
+
+
+def snap_to_keyframe(video_path: str | Path, t: float, lookback_s: float = 60.0) -> float | None:
+    """C2 (2026-11-29): keyframe video gần nhất ≤ t (giây, tính từ đầu file). `-ss … -c copy` luôn bắt đầu ở keyframe
+    trước mốc → cắt đúng keyframe thì part sau không lặp đoạn cuối part trước. None = không dò được."""
+    t0 = max(0.0, t - lookback_s)
+    base = _format_start_time(video_path)
+    cmd = [
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
+        "-read_intervals", f"{base + t0:.3f}%{base + t + 0.5:.3f}",
+        "-show_entries", "frame=pts_time,best_effort_timestamp_time", "-of", "csv=p=0", str(video_path),
+    ]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
+    kfs: list[float] = []
+    for line in (r.stdout or "").splitlines():
+        for cell in line.split(","):
+            cell = cell.strip()
+            if cell and cell != "N/A":
+                try:
+                    kfs.append(float(cell) - base)
+                    break
+                except ValueError:
+                    continue
+    cand = [k for k in kfs if k <= t + 0.002]
+    if not cand:
+        print(f"[split_parts] không dò được keyframe ≤ {t:.1f}s (rc={r.returncode}, "
+              f"{(r.stderr or '')[:200]})", flush=True)
+        return None
+    # review R2 (2026-11-29): KHÔNG làm tròn xuống — 100.18342 → 100.183 < PTS thật → -ss nhảy về keyframe TRƯỚC (lặp
+    # nguyên 1 GOP). Cộng 0,5 ms (< 1 khung) rồi làm tròn 4 số: luôn ≥ keyframe, -ss dừng đúng keyframe này.
+    return round(max(cand) + 0.0005, 4)
+
+
 def compute_smart_plan(video_path: str | Path, target_hours: float = DEFAULT_TARGET_HOURS) -> list[dict]:
     """
     Tính plan hoàn chỉnh có điểm cắt thông minh (tránh đứt câu thoại).
@@ -191,6 +235,12 @@ def compute_smart_plan(video_path: str | Path, target_hours: float = DEFAULT_TAR
     for i in range(len(raw_plan) - 1):
         raw_cut = raw_plan[i][1]
         smart_cut = find_best_cut_point(video_path, raw_cut, search_radius_sec=90.0)
+        # C2: dời về keyframe ≤ mốc — copy-cut bắt đầu đúng chỗ này, không lặp, mốc ASR part sau không lệch
+        kf = snap_to_keyframe(video_path, smart_cut)
+        if kf is not None and kf > boundaries[-1] + 1.0:
+            if abs(kf - smart_cut) > 0.01:
+                print(f"[split_parts] mốc cắt {smart_cut:.2f}s → keyframe {kf:.2f}s", flush=True)
+            smart_cut = kf
         boundaries.append(smart_cut)
     boundaries.append(total_sec)
 
@@ -207,6 +257,52 @@ def compute_smart_plan(video_path: str | Path, target_hours: float = DEFAULT_TAR
             "smart_cut": True,
         })
     return plan
+
+
+def _split_by_segment_muxer(video_path: Path, out_dir: Path, plan: list[dict], prefix: str) -> list[dict] | None:
+    """Review R3 (2026-11-29): cắt MỘT lượt bằng segment muxer (-c copy, cắt tại keyframe ≥ mốc) — đúng mọi container.
+    `-ss <keyframe>` từng part vẫn lùi 1 GOP với MKV có B-frame (ffmpeg trừ độ trễ khung khỏi -ss). Mốc thật mỗi part =
+    tổng thời lượng các phần trước (đo lại bằng ffprobe) → start/end/duration của plan đúng với file đã cắt.
+    Trả None (người gọi lùi về cắt từng part) khi lỗi / số phần không khớp. Hết ổ → DiskFullError."""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    n = len(plan)
+    tmp = out_dir / ".seg_tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+    times = ",".join(f"{float(it['start']):.4f}" for it in plan[1:])
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(video_path),
+           "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-f", "segment", "-segment_times", times,
+           "-reset_timestamps", "1", "-segment_format", "mp4", "-segment_format_options", "movflags=+faststart",
+           "-avoid_negative_ts", "make_zero", str(tmp / "seg_%03d.mp4")]
+    print(f"[split_parts] Cắt {n} part một lượt (segment muxer, mốc {times})…", flush=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
+    segs = sorted(tmp.glob("seg_*.mp4"))
+    err = (r.stderr or "") + "\n" + (r.stdout or "")
+    if r.returncode != 0 or len(segs) != n or any(x.stat().st_size < 1000 for x in segs):
+        shutil.rmtree(tmp, ignore_errors=True)
+        if _is_disk_full_text(err):
+            raise DiskFullError(f"ffmpeg segment hết ổ (ENOSPC): {(r.stderr or '')[:300]}")
+        print(f"[split_parts] segment muxer không dùng được (rc={r.returncode}, {len(segs)}/{n} phần: "
+              f"{(r.stderr or '')[:200]}) → cắt từng part", flush=True)
+        return None
+    out: list[dict] = []
+    t = 0.0
+    total = probe_duration(video_path)
+    for i, (item, sp) in enumerate(zip(plan, segs)):
+        k, total_k = item["part"], item["total_parts"]
+        dst = out_dir / f"{prefix}_{k:02d}_of_{total_k:02d}.mp4"
+        _unlink_quiet(dst)
+        sp.replace(dst)
+        d = probe_duration(dst)
+        st = round(t, 3)
+        en = round(total if i == n - 1 and total > 0 else t + d, 3)
+        if abs(st - float(item["start"])) > 0.5:
+            print(f"[split_parts] Part {k}: mốc thật {st:.2f}s (plan {float(item['start']):.2f}s)", flush=True)
+        out.append({**item, "start": st, "end": en, "duration": round(en - st, 3), "file": str(dst),
+                    "size_mb": round(dst.stat().st_size / 1e6, 1), "cut": "segment"})
+        t += d
+    shutil.rmtree(tmp, ignore_errors=True)
+    return out
 
 
 def split_video_to_parts(
@@ -238,6 +334,10 @@ def split_video_to_parts(
         )
 
     results = []
+    seg = _split_by_segment_muxer(video_path, out_dir, plan, prefix) if len(plan) > 1 else None
+    if seg is not None:
+        results = seg
+        plan = []          # đã cắt xong bằng segment muxer → bỏ vòng cắt từng part
     try:
         for item in plan:
             k = item["part"]
@@ -301,7 +401,7 @@ def split_video_to_parts(
                         "-ss", str(st), "-to", str(en),
                         "-i", str(video_path),
                         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
-                        "-c:a", "aac", "-b:a", "192k",
+                        *_aac_args(),
                         "-movflags", "+faststart",
                         str(out_file)
                     ]
@@ -392,6 +492,10 @@ def merge_parts_to_full(part_videos: list[str | Path], out_full_mp4: str | Path)
             esc = str(p.resolve()).replace("\\", "/").replace("'", "'\\''")
             f.write(f"file '{esc}'\n")
 
+    # fix 2026-11-29 (bughunt A6): trước ffmpeg ghi THẲNG vào output.mp4 → máy/server chết giữa chừng để lại file dở
+    # > 1 MB mà các phép kiểm «Full OK» chỉ xét kích thước → job bị đánh Xong với video hỏng (có thể tự đăng).
+    # Nay ghi file tạm rồi os.replace (nguyên tử): output.mp4 chỉ xuất hiện khi ghép xong.
+    tmp_out = out_full_mp4.with_name(out_full_mp4.stem + ".merge.partial.mp4")
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         cmd = [
@@ -400,19 +504,23 @@ def merge_parts_to_full(part_videos: list[str | Path], out_full_mp4: str | Path)
             "-i", list_file,
             "-c", "copy",
             "-movflags", "+faststart",
-            str(out_full_mp4)
+            str(tmp_out)
         ]
         print(f"[split_parts] Đang ghép {len(valid_parts)} part -> {out_full_mp4.name} (concat copy)...", flush=True)
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
-        if r.returncode != 0 or not out_full_mp4.exists():
+        if r.returncode != 0 or not tmp_out.exists():
             raise RuntimeError(f"Ghép concat thất bại: {r.stderr}")
+        os.replace(tmp_out, out_full_mp4)
         print(f"[split_parts] Ghép thành công: {out_full_mp4.name} ({out_full_mp4.stat().st_size/1e6:.1f} MB)", flush=True)
         return out_full_mp4
     finally:
-        try:
-            os.unlink(list_file)
-        except OSError:
-            pass
+        for f_rm in (list_file, tmp_out):
+            try:
+                os.unlink(f_rm)
+            except FileNotFoundError:
+                pass
+            except OSError as e_rm:
+                print(f"[split_parts] xoá {f_rm} lỗi: {e_rm}", flush=True)
 
 
 def split_job_to_subjobs(job_id: str, target_hours: float = DEFAULT_TARGET_HOURS, work_root: str | Path = "work") -> dict:
@@ -647,7 +755,8 @@ def merge_job_parts(job_id: str, work_root: str | Path = "work") -> dict:
     # Một lần ghi → output.mp4; output_full.mp4 chỉ hardlink (KHÔNG copy2 nhân đôi GB)
     parent_output = work_dir / "output.mp4"
     full_alias = work_dir / "output_full.mp4"
-    for p in (parent_output, full_alias):
+    # bughunt C9: KHÔNG xoá output.mp4 cũ trước khi ghép (ghép lỗi → mất cả bản cũ); file mới thay nguyên tử khi xong.
+    for p in (full_alias,):
         if p.exists() or p.is_symlink():
             try:
                 p.unlink()

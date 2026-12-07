@@ -18,6 +18,9 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 KV_PATH = ROOT / "data" / "unihan" / "kVietnamese.json"
+# 2026-12-03: kVietnamese gần như chỉ có chữ PHỒN thể (镇 thiếu, 鎮 = trấn) mà ASR/plan trả GIẢN thể → chữ giản thể thiếu âm
+# mượn âm của chữ phồn thể tương ứng. Bảng giản→phồn: OpenCC STCharacters (Apache-2.0), xem data/unihan/README.md.
+S2T_PATH = ROOT / "data" / "unihan" / "simp2trad.json"
 
 _HAN_RE = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]")
 _PAREN_RE = re.compile(r"[（(].*?[）)]")
@@ -119,7 +122,32 @@ def load_k_vietnamese() -> dict[str, list[str]]:
                 if _fold(r) not in {_fold(x) for x in merged}:
                     merged.append(r)
             out[trad] = out[simp] = merged
+    _fill_from_traditional(out)
     return out
+
+
+def _fill_from_traditional(out: dict[str, list[str]]) -> int:
+    """Chữ giản thể chưa có âm → hợp (union) âm các chữ phồn thể tương ứng. Chỉ LẤP chỗ trống, không đè âm sẵn có."""
+    if not S2T_PATH.is_file():
+        return 0
+    try:
+        s2t = json.loads(S2T_PATH.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        print(f"[hv-auditor] WARN đọc {S2T_PATH.name} lỗi: {e!r} — bỏ lấp âm giản thể")
+        return 0
+    n = 0
+    for simp, trads in (s2t.items() if isinstance(s2t, dict) else []):
+        if not simp or simp in out or not isinstance(trads, list):
+            continue
+        merged: list[str] = []
+        for t in trads:
+            for r in out.get(t) or []:
+                if _fold(r) not in {_fold(x) for x in merged}:
+                    merged.append(r)
+        if merged:
+            out[simp] = merged
+            n += 1
+    return n
 
 
 def zh_chars(zh: str) -> list[str]:
@@ -162,21 +190,36 @@ def readings_fold(ch: str) -> set[str]:
 
 
 def align_pairs(zh: str, vi: str) -> list[tuple[str, str]] | None:
-    """Ghép chữ↔âm khi độ dài khớp hoặc lệch 1 (bỏ âm đệm nhi/mà/chi…)."""
+    """Ghép chữ↔âm khi độ dài khớp hoặc dư 1 âm (âm đệm nhi/chi…).
+
+    2026-12-03: ghép THEO ÂM ĐỌC trước, không chỉ theo vị trí. Tiếng Việt hay ĐẢO trật tự (镇鬼局 = «Cục Trấn Quỷ»,
+    江省 = «Tỉnh Giang»): ghép vị trí ra 镇↔Cục, 鬼↔Trấn → enforce_char_consistency «sửa» 鬼 về Quỷ → «Cục Quỷ Quỷ»
+    (job 82ee…: plan đúng, auditor làm hỏng, rồi cả phim dịch theo thuật ngữ hỏng).
+      - mọi chữ biết âm đều khớp đúng chỗ → ghép theo vị trí như cũ (giữ khả năng bắt bẫy kiểu 逆→Nghị);
+      - khớp đủ mọi chữ nhưng đảo chỗ → ghép theo âm (đúng cặp);
+      - đảo chỗ mà còn chữ chưa rõ âm → None (không đoán, không sửa)."""
     chars = zh_chars(zh)
     syls = vi_syllables(vi)
-    if not chars or not syls:
+    if not chars or not syls or len(syls) not in (len(chars), len(chars) + 1):
         return None
-    if len(chars) == len(syls):
-        return list(zip(chars, syls))
-    # Lệch 1: thử bỏ 1 âm tiết VI không có trong Unihan của bất kỳ chữ nào
-    if len(syls) == len(chars) + 1:
-        for drop in range(len(syls)):
-            kept = syls[:drop] + syls[drop + 1 :]
-            return list(zip(chars, kept))
-    if len(chars) == len(syls) + 1:
-        # thiếu 1 âm — không auto-fix đủ
-        return None
+    used: set[int] = set()
+    match: dict[int, int] = {}
+    for i, ch in enumerate(chars):
+        rf = readings_fold(ch)
+        if not rf:
+            continue
+        cands = [j for j in range(len(syls)) if j not in used and _fold(syls[j]) in rf]
+        if cands:
+            j = min(cands, key=lambda j: abs(j - i))
+            match[i] = j
+            used.add(j)
+    if len(match) == len(chars):
+        return [(ch, syls[match[i]]) for i, ch in enumerate(chars)]
+    # còn chữ chưa khớp âm: chỉ ghép theo vị trí khi mọi chữ ĐÃ khớp nằm đúng chỗ (bỏ tối đa 1 âm đệm)
+    for drop in ([None] if len(syls) == len(chars) else range(len(syls))):
+        idx = [j for j in range(len(syls)) if j != drop]
+        if all(idx[i] == j for i, j in match.items()):
+            return [(ch, syls[idx[i]]) for i, ch in enumerate(chars)]
     return None
 
 
@@ -257,6 +300,11 @@ def audit_entry(zh: str, vi: str) -> dict[str, Any]:
             pos = m.end()
         parts.append(rebuilt[last:])
         result["fixed_vi"] = "".join(parts)
+        if _creates_dup(zh, vi, result["fixed_vi"]):          # bất biến: không tạo âm lặp
+            result["fixed_vi"] = None                        # giữ bản gốc, chỉ cảnh báo (không «suspect» → bảng bộ không xoá)
+            result["warn"] = True
+            result["issues"].append({"rejected_dup": True})
+            return result
         # Nếu vẫn lệch sau sửa đơn âm → ok hơn
         if not result["suspect"]:
             result["ok"] = True
@@ -291,6 +339,49 @@ def _replace_syllable_at(vi: str, idx: int, new_syl: str) -> str:
     return "".join(parts)
 
 
+# Cờ «máy KHÔNG dám sửa, người/AI xem lại». Khác hv_suspect: series_glossary XOÁ mục hv_suspect — mục bị chặn sửa vẫn là
+# bản plan gốc (thường đúng, vd «Cục Trấn Quỷ») nên phải GIỮ.
+_REVIEW_FLAG = "hv_review"
+
+
+def _creates_dup(zh: str, before_vi: str, after_vi: str) -> bool:
+    """Bất biến: sửa âm KHÔNG được tạo âm tiết lặp mà chữ Hán không lặp («Cục Quỷ Quỷ» cho 镇鬼局)."""
+    chs = zh_chars(zh)
+    if len(set(chs)) < len(chs):            # zh tự lặp (哈哈, 一一) → âm lặp là hợp lệ
+        return False
+    def _dups(v: str) -> int:
+        f = [_fold(x) for x in vi_syllables(v)]
+        return len(f) - len(set(f))
+    return _dups(after_vi) > _dups(before_vi)
+
+
+def _alignment_trusted(zh: str, vi: str, pairs: list[tuple[str, str]], ch: str) -> bool:
+    """Chỉ cho «sửa cho nhất quán» chữ ch khi việc ghép chữ↔âm của mục này ĐÁNG TIN:
+    - mọi chữ KHÁC có âm Unihan đều khớp âm của mình (ghép đã kiểm, không phải đoán vị trí);
+    - âm đang gán cho ch không phải âm đọc của một chữ khác trong cùng mục (âm đó thuộc chữ khác, ghép lệch);
+    - có ít nhất 1 chữ khác làm mốc, trừ mục 1 chữ.
+    Unihan thiếu âm (vd 镇) → ghép vị trí là ĐOÁN → không sửa, chỉ gắn hv_review."""
+    if len(pairs) == 1:
+        return True
+    anchors = 0
+    syl_of_ch = None
+    for c, syl in pairs:
+        if c == ch and syl_of_ch is None:
+            syl_of_ch = syl
+            continue
+        rf = readings_fold(c)
+        if not rf:
+            return False                     # có chữ chưa rõ âm → vị trí chưa kiểm được
+        if _fold(syl) not in rf:
+            return False
+        anchors += 1
+    if syl_of_ch is not None:
+        for c in set(zh_chars(zh)) - {ch}:
+            if _fold(syl_of_ch) in readings_fold(c):
+                return False
+    return anchors >= 1
+
+
 def enforce_char_consistency(plan: dict) -> list[dict]:
     """
     Cùng chữ Hán → cùng âm VI (ưu tiên Unihan; nếu đã có âm đúng Unihan trong glossary thì dùng nó).
@@ -320,6 +411,7 @@ def enforce_char_consistency(plan: dict) -> list[dict]:
                 continue
             used_idx.add(idx)
             usage.setdefault(ch, []).append((item, idx, syl))
+        item["_hv_pairs"] = pairs
 
     fixes: list[dict] = []
     for ch, rows in usage.items():
@@ -334,27 +426,34 @@ def enforce_char_consistency(plan: dict) -> list[dict]:
         invalid = [row for row in rows if _fold(row[2]) not in exp_f] if exp_f else list(rows)
         if not invalid:
             continue
+        # 2026-12-03: chỉ chuẩn hoá về âm Unihan khi âm đó ĐÃ có trong glossary (mục khác dùng đúng). kVietnamese nhiều chữ chỉ
+        # có âm Nôm/1 âm (子=tí, 種=chõng, 坂=phẳng) — lấy thẳng âm Unihan sẽ đè «Tử»/«Chủng» đúng thành sai → chỉ gắn hv_review.
         canon = None
-        if len(exp_f) == 1:
-            canon = expect[0]
-        else:
-            for _, _, s in rows:
-                if _fold(s) in exp_f:
-                    canon = s
-                    break
-            if canon is None and len(expect) == 1:
-                canon = expect[0]
+        for _, _, s in rows:
+            if _fold(s) in exp_f:
+                canon = s
+                break
         if not canon:
             for item, _, _syl in invalid:
-                item["hv_suspect"] = True
-            fixes.append({"ch": ch, "action": "suspect", "variants": sorted(folds)})
+                item[_REVIEW_FLAG if exp_f else "hv_suspect"] = True
+            fixes.append({"ch": ch, "action": "review_no_canon" if exp_f else "suspect", "variants": sorted(folds)})
             continue
         for item, idx, syl in invalid:
             if _fold(syl) == _fold(canon):
                 continue
             vi = item.get("vi") or ""
+            zh_i = item.get("zh") or ""
+            # 2026-12-03 bất biến: chỉ sửa khi ghép đáng tin + không tạo âm lặp (job 82ee: «Cục Trấn Quỷ» → «Cục Quỷ Quỷ»)
+            if not _alignment_trusted(zh_i, vi, item.get("_hv_pairs") or [], ch):
+                item[_REVIEW_FLAG] = True
+                fixes.append({"zh": zh_i, "ch": ch, "before": vi, "action": "suspect_untrusted_align"})
+                continue
             new_vi = _replace_syllable_at(vi, idx, _title_vi(canon))
             if new_vi == vi:
+                continue
+            if _creates_dup(zh_i, vi, new_vi):
+                item[_REVIEW_FLAG] = True
+                fixes.append({"zh": zh_i, "ch": ch, "before": vi, "rejected": new_vi, "action": "reject_dup"})
                 continue
             fixes.append({
                 "zh": item.get("zh"),
@@ -365,6 +464,110 @@ def enforce_char_consistency(plan: dict) -> list[dict]:
             })
             item["vi"] = new_vi
             item.pop("hv_suspect", None)
+    for _key, item in _iter_named_entries(plan):
+        item.pop("_hv_pairs", None)
+    return fixes
+
+
+# ───────── 2026-12-03: tên người Nhật + tên trong «summary» (job 82ee…: 坂本 «Bản Bản», summary «Dương Viễn») ─────────
+# Họ Nhật hay gặp (chữ giản thể như ASR/plan trả) → romaji. Chỉ áp khi nhân vật CÓ dấu hiệu Nhật (role / alias kana):
+# 林, 森… cũng là họ Trung → không đổi nếu không có dấu hiệu.
+_JP_SURNAMES: dict[str, str] = {
+    "坂本": "Sakamoto", "山口": "Yamaguchi", "村上": "Murakami", "田中": "Tanaka", "山本": "Yamamoto",
+    "中村": "Nakamura", "小林": "Kobayashi", "佐藤": "Sato", "铃木": "Suzuki", "高桥": "Takahashi",
+    "渡边": "Watanabe", "伊藤": "Ito", "加藤": "Kato", "吉田": "Yoshida", "松本": "Matsumoto", "井上": "Inoue",
+    "木村": "Kimura", "清水": "Shimizu", "山田": "Yamada", "佐佐木": "Sasaki", "池田": "Ikeda", "桥本": "Hashimoto",
+    "石川": "Ishikawa", "藤原": "Fujiwara", "宫本": "Miyamoto", "野村": "Nomura", "坂田": "Sakata", "千叶": "Chiba",
+    "黑田": "Kuroda", "冈田": "Okada", "前田": "Maeda", "藤田": "Fujita", "后藤": "Goto", "近藤": "Kondo",
+    "长谷川": "Hasegawa", "织田": "Oda", "丰臣": "Toyotomi", "德川": "Tokugawa", "宇智波": "Uchiha",
+    "安倍": "Abe", "芦屋": "Ashiya", "土御门": "Tsuchimikado", "服部": "Hattori", "柳生": "Yagyu",
+}
+_JP_HINT_RE = re.compile(r"Nhật|Anh Hoa|Âm Dương Sư|Onmyo|日本|樱花|阴阳师|[\u3040-\u30ff]", re.I)
+_JP_HONORIFIC_RE = re.compile(r"(くん|さん|さま|様|君|大人|先生)$")
+# Họ Việt / Hán-Việt hay gặp — chỉ đồng bộ tên trong summary khi âm khác nhau là một HỌ (tránh «Nhật Bản»→«Bản Bản»)
+_VI_SURNAMES = set("""nguyễn trần lê phạm hoàng huỳnh phan vũ võ đặng bùi đỗ hồ ngô dương lý triệu tống tần lâm diêu vương
+trương lưu tôn hàn đường chu tạ hứa thẩm tiêu mạnh mã cao quách hà lục đinh kim bạch tô từ văn phương đoàn thái
+mộ dung tư đồ âu thượng quan lăng diệp hạ tiết khương mạc lạc cố sở yến giang nhạc""".split())
+
+
+def fix_foreign_names(plan: dict) -> list[dict]:
+    """Nhân vật Nhật (role/alias có dấu hiệu) mà zh là họ Nhật quen → vi = romaji (giữ bản HV ở vi_hv)."""
+    fixes: list[dict] = []
+    for c in plan.get("characters") or []:
+        if not isinstance(c, dict):
+            continue
+        zh = _JP_HONORIFIC_RE.sub("", str(c.get("zh") or "").strip())
+        romaji = _JP_SURNAMES.get(zh)
+        if not romaji:
+            continue
+        hint = " ".join([str(c.get("role") or "")] + [str(a) for a in (c.get("aliases") or [])])
+        if not _JP_HINT_RE.search(hint):
+            continue
+        old = str(c.get("vi") or "")
+        if _fold(old) == _fold(romaji):
+            continue
+        c["vi_hv"] = old
+        c["vi"] = romaji
+        c.pop("hv_warn", None)
+        fixes.append({"zh": c.get("zh"), "before": old, "after": romaji, "action": "jp_romaji"})
+    return fixes
+
+
+def _rename_in_plan(plan: dict, old: str, new: str) -> None:
+    """Đổi tên VI ở các chỗ plan tham chiếu tên nhân vật (cặp xưng hô)."""
+    for pr in plan.get("pronouns") or []:
+        if isinstance(pr, dict):
+            for k in ("who", "to"):
+                if pr.get(k) == old:
+                    pr[k] = new
+
+
+def sync_summary_names(plan: dict) -> list[dict]:
+    """summary nhắc nhân vật bằng tên lệch bảng NHÂN VẬT (vd «Dương Viễn» trong khi 姚远 = «Diêu Viễn») → sửa theo bảng.
+    Chỉ đổi khi: cụm tên Title-case cùng số âm tiết với ĐÚNG MỘT nhân vật, khác đúng 1 âm tiết và âm khác đó là HỌ."""
+    summ = str(plan.get("summary") or "")
+    chars = [c for c in (plan.get("characters") or []) if isinstance(c, dict) and c.get("vi")]
+    if not summ or not chars:
+        return []
+    known = {_fold(str(c["vi"])) for c in chars}
+    for t in plan.get("terms") or []:
+        if isinstance(t, dict) and t.get("vi"):
+            known.add(_fold(str(t["vi"]).split("(")[0].strip()))
+    fixes: list[dict] = []
+    name_re = re.compile(r"(?<![\wÀ-ỹ])((?:[A-ZÀ-ỸĐ][a-zà-ỹđ]+)(?:\s+[A-ZÀ-ỸĐ][a-zà-ỹđ]+){1,2})(?![\wÀ-ỹ])")
+    for m in set(name_re.findall(summ)):
+        if _fold(m) in known:
+            continue
+        syl = m.split()
+        cands = []
+        for c in chars:
+            cs = str(c["vi"]).split()
+            if len(cs) != len(syl):
+                continue
+            diff = [k for k in range(len(cs)) if _fold(cs[k]) != _fold(syl[k])]
+            if len(diff) == 1 and syl[diff[0]].lower() in _VI_SURNAMES and cs[diff[0]].lower() in _VI_SURNAMES:
+                cands.append(c)
+        if len(cands) == 1:
+            new = str(cands[0]["vi"])
+            summ = re.sub(r"(?<![\wÀ-ỹ])" + re.escape(m) + r"(?![\wÀ-ỹ])", new, summ)
+            fixes.append({"summary_name": m, "after": new, "action": "summary_sync"})
+    if fixes:
+        plan["summary"] = summ
+    return fixes
+
+
+def fix_plan_names(plan: dict | None) -> list[dict]:
+    """Chạy cuối audit_and_fix_plan: tên Nhật → romaji, rồi đồng bộ tên trong summary theo bảng NHÂN VẬT."""
+    if not isinstance(plan, dict):
+        return []
+    fixes: list[dict] = []
+    for f in fix_foreign_names(plan):
+        _rename_in_plan(plan, f["before"], f["after"])
+        fixes.append(f)
+    fixes += sync_summary_names(plan)
+    if fixes:
+        print(f"[hv-auditor] tên: " + "; ".join(f"{f.get('zh') or f.get('summary_name')} → {f['after']}"
+                                               for f in fixes), flush=True)
     return fixes
 
 
@@ -375,6 +578,10 @@ def audit_and_fix_plan(plan: dict | None, *, fix: bool = True) -> dict:
     """
     if not isinstance(plan, dict):
         return {"ok": False, "error": "no plan"}
+    name_fixes = fix_plan_names(plan) if fix else []
+    if name_fixes:
+        meta = plan.get("_meta") if isinstance(plan.get("_meta"), dict) else {}
+        plan["_meta"] = {**meta, "name_fixes": name_fixes}
     if not load_k_vietnamese():
         return {"ok": False, "error": f"thiếu {KV_PATH}", "n_checked": 0}
 
@@ -426,7 +633,8 @@ def audit_and_fix_plan(plan: dict | None, *, fix: bool = True) -> dict:
         "n_fixed": n_fixed,
         "n_suspect": n_suspect,
         "n_ok": n_ok,
-        "n_consistency": len(cons),
+        "n_consistency": sum(1 for c in cons if c.get("action") == "consistency"),
+        "n_cons_blocked": sum(1 for c in cons if c.get("action") in ("suspect_untrusted_align", "reject_dup")),
     }
     plan["_meta"] = meta
 
