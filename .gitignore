@@ -70,3 +70,4 @@ pineline.config.json.lock
 .sidecar_*.lock
 *.rar
 *.7z
+tools/agy_bridge/jobs/

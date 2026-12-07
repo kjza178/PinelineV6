@@ -20,7 +20,7 @@ import re
 import time
 from pathlib import Path
 
-from . import cfg, gate, post, repair, stage_draft, stage_review, suggest, validate
+from . import agy_bridge, cfg, gate, post, repair, stage_draft, stage_review, suggest, validate
 from .plan_view import PlanView
 from .script_store import ScriptStore, is_manual
 
@@ -432,11 +432,20 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
                 extra["pair_fill_prev"] = len(prev)
         if stop_check():
             raise RuntimeError("stopped by user")
-        # 3) review theo lô
+        # 3) review theo lô. 2026-12-07: nhánh dự phòng Antigravity (agy_bridge, MẶC ĐỊNH TẮT — chỉ khi có
+        # AGY_BRIDGE_URL): replace = thay lượt này; post = soát thêm sau. Bridge lỗi / quá giờ → None → review gốc.
         pair_raw: list[dict] = []
-        rstats = stage_review.run(store, pv, model=model, stop_check=stop_check, progress=prog,
-                                  rereview=rereview or force,
-                                  pair_sink=pair_raw if cfg.suggest_pairs() else None)
+        rstats = None
+        if agy_bridge.enabled() and agy_bridge.mode() == "replace":
+            rstats = agy_bridge.run(store, rereview=rereview or force, progress=prog, stop_check=stop_check)
+        if rstats is None:
+            rstats = stage_review.run(store, pv, model=model, stop_check=stop_check, progress=prog,
+                                      rereview=rereview or force,
+                                      pair_sink=pair_raw if cfg.suggest_pairs() else None)
+            if agy_bridge.enabled() and agy_bridge.mode() == "post":
+                agy_post = agy_bridge.run(store, rereview=True, progress=prog, stop_check=stop_check)
+                if agy_post:
+                    rstats["agy_bridge_post"] = agy_post
         # R1.1: soát LẠI mà còn câu chưa soát lại được (lô lỗi) — các câu đó giữ bản cũ (rv=1 từ trước) nên cổng
         # vẫn có thể done; phải nói thật ra ngoài thay vì «đủ bản dịch».
         rereview_left = int(rstats.get("n_left") or 0) if (rereview and not force) else 0

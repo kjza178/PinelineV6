@@ -1,5 +1,15 @@
 # CHANGELOG — V6
 
+## 2026-12-07
+- **Nhánh soát dự phòng Antigravity (agy) — «chỉ trả câu sửa»** (MẶC ĐỊNH TẮT). Bridge `tools/agy_bridge/server.py`
+  (chạy trên máy có agy, `start_bridge.bat`, cổng 8787, mặc định chỉ nghe 127.0.0.1): nhận 2 file SRT, agy đọc file và
+  chỉ ghi `changes.json` = các câu CẦN SỬA `{i, vi, why}`; bridge kiểm (loại mục ngoài phạm vi / rỗng / còn chữ Hán),
+  có timeout + huỷ job (`DELETE /jobs/{id}`), vẫn giữ `/result` cho client cũ. V6: `engines/translate_simple/agy_bridge.py`
+  thay đúng câu được sửa (ghi trace «agy_bridge»), câu khác giữ nguyên, cả lô tính đã soát; lỗi / quá giờ → review gốc;
+  bấm Dừng → huỷ job ở bridge. Hook ở `pipeline.py` bước 3. Bật: khoá `AGY_BRIDGE_URL` (vd http://127.0.0.1:8787),
+  tuỳ chọn `AGY_BRIDGE_MODE` replace|post, `AGY_BRIDGE_API_KEY`, `AGY_BRIDGE_TIMEOUT`, `AGY_BRIDGE_PROMPT`.
+  tests/test_agy_bridge.py. **Restart server** (bridge: chép thư mục tools/agy_bridge sang máy agy, chạy lại).
+
 ## 2026-12-04
 - **Bảo mật — đợt 2** (docs/fixes/2026-12-04-codebase-review-batch1.md): kiểm Origin cho mọi route ghi; chặn path
   traversal ở cổng + canva/poster/delete_local; `POST /api/settings` không ghi key chạy lệnh; key AI không gửi tới địa chỉ
