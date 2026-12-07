@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-12-07
+- **Kiểm Aurora đã vá upload ghim account**: `scripts/aurora_two_file_test.py` — upload sub.zh.srt → account A, upload
+  sub.vi.srt KÈM `X-Aurora-Account-Id: A` (phải trả lại A), chat với CẢ 2 file_id → câu cần sửa; mẫu 8 câu cài sẵn 4 lỗi
+  (chữ Hán sót, 剑股份, Dinh→Đinh, 破账单). `--merged` để so cách gộp 1 file, `--zh/--vi` cho file thật. `llm.aurora_upload_file`
+  nhận `account_id`, `llm.chatgpt_chat_with_file` nhận nhiều file_id.
 - **Soát «chỉ trả câu sửa» qua Aurora bằng 1 file gộp** (MẶC ĐỊNH TẮT, `AURORA_DIFF=1`): theo kiểm thực tế của user —
   `POST /v1/files` không dính X-Aurora-Account-Id (2 file rời → 2 account → chat chỉ đọc 1 file → `changes: []`). Nay
   gộp cả phim thành MỘT `sub_zh_vi.txt` («INDEX\tZH\tVI», đuôi .txt vì .tsv bị 400), upload 1 lần, soát từng khúc

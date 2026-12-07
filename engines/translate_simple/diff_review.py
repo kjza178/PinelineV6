@@ -13,21 +13,25 @@ _TAGS = re.compile(r"</?(?:escape|think|thinking|answer)>", re.I)
 _THINK = re.compile(r"<(think|thinking)>.*?</\1>", re.S | re.I)
 
 
-def parse_changes(text: str) -> list:
-    """Chuỗi trả về của model → list mục thô. Bỏ <think>…</think>, thẻ <escape>, ```json fence; nhận {"changes": [...]}
-    hoặc [...]. Không có JSON → ValueError."""
+def parse_json(text: str):
+    """Chuỗi trả về của model → object JSON đầu tiên (bỏ <think>…</think>, thẻ <escape>, ```json fence, chữ thừa trước)."""
     t = _THINK.sub("", text or "")
     t = _TAGS.sub("", t).strip()
     m = re.search(r"```(?:json)?\s*(.*?)```", t, re.S)
     if m:
         t = m.group(1).strip()
     if not t.startswith(("{", "[")):
-        a, b = t.find("{"), t.find("[")
-        starts = [x for x in (a, b) if x >= 0]
+        starts = [x for x in (t.find("{"), t.find("[")) if x >= 0]
         if not starts:
             raise ValueError(f"không thấy JSON trong trả lời: {t[:120]!r}")
         t = t[min(starts):]
-    data, _ = json.JSONDecoder().raw_decode(t)
+    return json.JSONDecoder().raw_decode(t)[0]
+
+
+def parse_changes(text: str) -> list:
+    """Chuỗi trả về của model → list mục thô. Bỏ <think>…</think>, thẻ <escape>, ```json fence; nhận {"changes": [...]}
+    hoặc [...]. Không có JSON → ValueError."""
+    data = parse_json(text)
     if isinstance(data, dict):
         data = data.get("changes")
     if not isinstance(data, list):

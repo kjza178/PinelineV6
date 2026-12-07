@@ -368,8 +368,11 @@ def _chatgpt_chat(
     raise LLMUnavailable(f"Aurora/ChatGPT thất bại: {last_err} — {_machine.aurora_missing_hint()}")
 
 
-def aurora_upload_file(path: str | Path, purpose: str = "assistants") -> dict:
+def aurora_upload_file(path: str | Path, purpose: str = "assistants", account_id: str | None = None) -> dict:
     """Upload file lên Aurora `POST /v1/files` (cần ChatGPT access_token thật).
+
+    account_id (2026-12-07): gửi X-Aurora-Account-Id để upload vào ĐÚNG account đó (cần Aurora đã vá cho /v1/files
+    tôn trọng header — bản gốc bỏ qua và xoay pool). Người gọi phải tự so `account_id` trả về.
 
     Docs: https://github.com/aurora-develop/aurora/blob/main/API.md
     - Session/chat pool sống ≠ upload file được (cần OAuth access_token còn hạn).
@@ -403,6 +406,8 @@ def aurora_upload_file(path: str | Path, purpose: str = "assistants") -> dict:
             headers = {}
             if auth:
                 headers["Authorization"] = f"Bearer {auth}"
+            if account_id:
+                headers["X-Aurora-Account-Id"] = account_id
             try:
                 with path.open("rb") as f:
                     r = requests.post(
@@ -465,7 +470,7 @@ def _file_unread_response(text: str) -> bool:
 
 
 def chatgpt_chat_with_file(
-    file_id: str,
+    file_id: str | list[str],
     prompt: str,
     model: str | None = None,
     temperature: float = 0.1,
@@ -508,10 +513,8 @@ def chatgpt_chat_with_file(
             break
     if not m or m.lower() in ("auto", "default", "chatgpt", "aurora"):
         m = default_m or "auto"
-    content = [
-        {"type": "input_file", "file_id": file_id},
-        {"type": "text", "text": prompt},
-    ]
+    fids = [file_id] if isinstance(file_id, str) else [f for f in file_id if f]   # 2026-12-07: nhiều file
+    content = [{"type": "input_file", "file_id": f} for f in fids] + [{"type": "text", "text": prompt}]
     last_err: Exception | None = None
     unread_hits = 0
     for chosen in (m, "auto", "gpt-5-6-mini", "gpt-5-6"):
