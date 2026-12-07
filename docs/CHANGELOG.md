@@ -1,6 +1,14 @@
 # CHANGELOG — V6
 
 ## 2026-12-07
+- **Cài đặt → AI dịch: thêm mục «So lại sau khi dịch»** (trước chỉ bật được bằng khoá config gõ tay): bật/tắt GPT qua
+  Aurora (`AURORA_DIFF`), chọn model GPT (`AURORA_DIFF_MODEL`, chỉ chatgpt/… aurora/…), số câu mỗi lần
+  (`AURORA_DIFF_CHUNK`, 20–1000), địa chỉ + khoá Antigravity bridge (`AGY_BRIDGE_URL`, `AGY_BRIDGE_API_KEY` — khoá không
+  trả về UI). Hiện trạng thái thật: Aurora có trả lời không; bridge chạy bản nào, bản cũ (chưa «changes») / chưa nhận
+  plan, đang chạy / chờ bao nhiêu job, bridge bật khoá mà chưa nhập. «AI đang làm gì» + bảng Nâng cao có dòng «So lại
+  bản dịch». Mô tả «Dự phòng» sửa lại: vá dự phòng chỉ chạy khi KHÔNG bật so lại. Các khoá so lại vào
+  `LLM_FILE_FIRST_KEYS` (sửa trong Cài đặt có hiệu lực ngay, env cũ không đè). `core/ai_models.compare_*`,
+  POST /api/v6/ai `{"compare": {...}}`; tests/test_ai_models.py (+5). **Restart server.**
 - **Antigravity bridge nhận kế hoạch phim**: trước agy chỉ nhận 2 file SRT → tự suy tên / xưng hô, có thể đổi khác bản
   deepseek đã dịch theo plan (mà luồng có so lại không còn bước kiểm xưng hô). Nay V6 gửi kèm `plan.txt` (plan ĐẦY ĐỦ:
   nhân vật ZH = VI, xưng hô bắt buộc theo cặp, cảnh, thuật ngữ — `film_context.plan_block_full`); bridge lưu và dặn agy

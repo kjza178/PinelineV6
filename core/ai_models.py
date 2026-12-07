@@ -105,9 +105,14 @@ FUNCTIONS: tuple[AIFunction, ...] = (
                "REVIEW_MODEL → TRANSLATE_MODEL", group="Luồng dịch V6"),
     AIFunction("review_fallback", "Soát & dịch — model dự phòng", "Khi model Soát & dịch chính hỏng hẳn (mất mạng, "
                "hết tiền / quota, key sai, lỗi máy chủ kéo dài — sau khi đã thử lại) thì lô đó dịch bằng model này; "
-               "cũng dùng khi lập bảng nhân vật lỗi và khi vá xong vẫn sót chữ Hán / câu trống. "
+               "cũng dùng khi lập bảng nhân vật lỗi, và (khi KHÔNG bật so lại) vá câu còn sót chữ Hán / trống. "
                "Nên chọn nhà cung cấp KHÁC model chính (vd chính DeepSeek → dự phòng Alibaba / AI trên máy).",
                "SIMPLE_FALLBACK_MODEL", lambda: _get("SIMPLE_FALLBACK_MODEL"), "(không có)", group="Luồng dịch V6"),
+    AIFunction("compare", "So lại bản dịch (GPT / Antigravity)", "Sau khi model chính dịch xong: GPT qua Aurora "
+               "(1 file gộp ZH+VI cả phim) hoặc Antigravity (bridge) đối chiếu từng câu, chỉ trả câu cần sửa. Có bản so "
+               "lại → hậu kỳ chỉ kiểm câu trống / còn chữ Hán (bỏ kiểm xưng hô, vá nhiều lượt). Bật ở Cài đặt → AI dịch "
+               "→ «So lại sau khi dịch».", "", lambda: compare_effective(), fixed="chỉnh ở mục «So lại sau khi dịch»",
+               group="Luồng dịch V6"),
     AIFunction("plan", "Lập bảng nhân vật / xưng hô", "Đầu bước dịch, 1 lần / tập: nhân vật, cặp xưng hô, thuật ngữ, cảnh "
                "(engines/translate.build_plan).", "PLAN_MODEL", _eff_plan, "LLM_MODEL",
                extra={"mode_key": "PLAN_MODE"}, group="Luồng dịch V6"),
@@ -218,6 +223,89 @@ def _aurora_reachable(base: str | None) -> bool:
     except Exception as e:  # noqa: BLE001
         print(f"[ai_models] Aurora {base} không trả lời: {type(e).__name__}", flush=True)
         return False
+
+
+# ───────────── So lại bản dịch (2026-12-07): Aurora diff / Antigravity bridge ─────────────
+COMPARE_CHUNK_DEFAULT = 300
+
+
+def _agy_health(url: str) -> dict:
+    """GET <bridge>/health (1.5 s). {} khi chưa đặt địa chỉ."""
+    if not url:
+        return {}
+    try:
+        import requests
+        r = requests.get(url.rstrip("/") + "/health", timeout=1.5)
+        d = r.json() if r.status_code < 400 else {}
+        if not isinstance(d, dict) or not d.get("ok"):
+            return {"ok": False, "error": f"HTTP {r.status_code}"}
+        feats = [str(x) for x in (d.get("features") or [])]
+        return {"ok": True, "version": str(d.get("version") or ""), "features": feats,
+                "old": "changes" not in feats, "plan": "plan" in feats, "auth": bool(d.get("auth_enabled")),
+                "running": len(d.get("running") or []), "queue": int(d.get("queue_size") or 0)}
+    except Exception as e:  # noqa: BLE001
+        print(f"[ai_models] agy bridge {url} không trả lời: {type(e).__name__}: {e}", flush=True)
+        return {"ok": False, "error": type(e).__name__}
+
+
+def compare_effective() -> str:
+    """Bước so lại đang bật gì — cùng thứ tự pipeline (Aurora trước, lỗi → agy)."""
+    from engines.translate_simple import agy_bridge, aurora_diff
+    parts = []
+    if aurora_diff.enabled():
+        parts.append(_get("AURORA_DIFF_MODEL") or "chatgpt/auto")
+    if agy_bridge.enabled():
+        parts.append("antigravity")
+    return " → ".join(parts)
+
+
+def compare_snapshot(aurora_up: bool | None = None) -> dict:
+    from engines.translate_simple import agy_bridge, aurora_diff
+    url = _get("AGY_BRIDGE_URL")
+    try:
+        chunk = int(_get("AURORA_DIFF_CHUNK") or COMPARE_CHUNK_DEFAULT)
+    except ValueError:
+        chunk = COMPARE_CHUNK_DEFAULT
+    return {"aurora": {"on": aurora_diff.enabled(), "model": _get("AURORA_DIFF_MODEL"), "chunk": chunk,
+                       "chunk_set": bool(_get("AURORA_DIFF_CHUNK")), "prompt": _get("AURORA_DIFF_PROMPT"),
+                       "reachable": aurora_up},
+            "agy": {"on": agy_bridge.enabled(), "url": url, "has_key": bool(_get("AGY_BRIDGE_API_KEY")),
+                    "prompt": _get("AGY_BRIDGE_PROMPT"), "health": _agy_health(url)},
+            "active": compare_effective()}
+
+
+def _compare_updates(c: dict, errors: list) -> dict:
+    """{aurora_on, aurora_model, aurora_chunk, agy_url, agy_api_key, clear_agy_key} → khoá cấu hình."""
+    up: dict = {}
+    if "aurora_on" in c:
+        up["AURORA_DIFF"] = "1" if c.get("aurora_on") else None
+    if "aurora_model" in c:
+        m = str(c.get("aurora_model") or "").strip()
+        if m and not re.match(r"^((chatgpt|aurora)/)?[\w.:\-]+$", m, re.I):
+            errors.append("So lại (Aurora): tên model không hợp lệ — dạng chatgpt/gpt-6")
+        elif m and "/" in m and not m.lower().startswith(AURORA_PREFIXES):
+            errors.append("So lại (Aurora): chỉ model Aurora (chatgpt/… aurora/…) đọc được file")
+        else:
+            up["AURORA_DIFF_MODEL"] = m or None
+    if "aurora_chunk" in c:
+        raw = str(c.get("aurora_chunk") or "").strip()
+        if not raw:
+            up["AURORA_DIFF_CHUNK"] = None
+        elif not raw.isdigit() or not (20 <= int(raw) <= 1000):
+            errors.append("So lại (Aurora): số câu mỗi lần phải từ 20 đến 1000")
+        else:
+            up["AURORA_DIFF_CHUNK"] = None if int(raw) == COMPARE_CHUNK_DEFAULT else raw
+    if "agy_url" in c:
+        u = str(c.get("agy_url") or "").strip().rstrip("/")
+        if u and not re.match(r"^https?://[^\s/]+", u):
+            errors.append("So lại (Antigravity): địa chỉ bridge phải dạng http://máy:8787")
+        else:
+            up["AGY_BRIDGE_URL"] = u or None
+    if c.get("clear_agy_key"):
+        up["AGY_BRIDGE_API_KEY"] = None
+    elif clean_key(c.get("agy_api_key")):
+        up["AGY_BRIDGE_API_KEY"] = clean_key(c["agy_api_key"])
+    return up
 
 
 def _preset_models(pr: dict, model: str | None = None) -> dict:
@@ -368,6 +456,7 @@ def snapshot() -> dict:
                    "reachable": aurora_up},
         "local": {"llama": llama, "ollama": [f"local/{m}" for m in ollama], "settings": local_cfg},
         "functions": funcs,
+        "compare": compare_snapshot(aurora_up),
         "plan_mode": {"value": _get("PLAN_MODE") or "file", "effective": T.plan_mode_effective()},
         "presets": [{"id": k, "label": v["label"]} for k, v in PRESETS.items()]
                    + [{"id": f"custom:{p.name}", "label": f"Tất cả {p.label}"} for p in providers.all_providers() if p.custom],
@@ -448,8 +537,8 @@ def remove_custom_provider(name: str) -> dict:
 
 
 def apply(models: dict | None = None, *, plan_mode: str | None = None, providers_cfg: dict | None = None,
-          preset: str | None = None, preset_model: str | None = None) -> dict:
-    """Ghi lựa chọn vào pineline.config.json. models: {id chức năng: model | "" (= dùng dự phòng)}.
+          preset: str | None = None, preset_model: str | None = None, compare: dict | None = None) -> dict:
+    """compare: bước so lại — xem _compare_updates. Ghi lựa chọn vào pineline.config.json. models: {id chức năng: model | "" (= dùng dự phòng)}.
     providers_cfg: {tên: {"api_key": "...", "base_url": "..."}} — api_key rỗng/thiếu = giữ nguyên key cũ;
     "clear_key": True = xoá key. Lỗi → ValueError (không ghi gì)."""
     from core.config import save_config
@@ -533,6 +622,8 @@ def apply(models: dict | None = None, *, plan_mode: str | None = None, providers
                 errors.append(f"{p.label}: số request song song phải từ 1 đến 512")
             else:
                 updates[ck] = None if int(raw) == p.default_concurrency else raw
+    if isinstance(compare, dict):
+        updates.update(_compare_updates(compare, errors))
     if errors:
         raise ValueError("; ".join(errors))
     if updates:

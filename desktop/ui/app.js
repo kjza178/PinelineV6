@@ -1414,7 +1414,7 @@ const SPEEDS = [[8, "Tiết kiệm", "8 phần cùng lúc"], [32, "Cân bằng",
 const USE_VI = {
   review: "Dịch và soát toàn bộ lời thoại", review_fallback: "Dịch khi AI dịch chính lỗi (dự phòng)", plan: "Lập hồ sơ nhân vật, cách xưng hô — mỗi tập một lần",
   translate: "Dịch chữ trên hình, tiêu đề phim", hang_fix: "Gỡ job bị kẹt sau khi dịch",
-  agent: "Trợ lý AI", agent_fallback: "Trợ lý AI khi AI chính lỗi", meta: "Tiêu đề, mô tả khi đăng YouTube", thumb: "Ảnh bìa YouTube",
+  compare: "So lại bản dịch sau khi dịch (GPT / Antigravity)", agent: "Trợ lý AI", agent_fallback: "Trợ lý AI khi AI chính lỗi", meta: "Tiêu đề, mô tả khi đăng YouTube", thumb: "Ảnh bìa YouTube",
 };
 const PROV_OF = (label) => (/deepseek/i.test(label) ? "deepseek" : /alibaba|qwen/i.test(label) ? "alibaba" : /aurora/i.test(label) ? "aurora" : "local");
 let aiPick = null;
@@ -1478,7 +1478,7 @@ async function customDelete(btn, name) {
 }
 
 function niceModel(f) {
-  if (!f.effective) return '<span class="err">chưa có</span>';
+  if (!f.effective) return f.id === "compare" ? '<span class="sub">tắt</span>' : '<span class="err">chưa có</span>';
   const name = f.effective.includes("/") ? f.effective.split("/").slice(1).join("/") : f.effective;
   return `${esc(f.provider || "")}<small>${esc(name)}</small>`;
 }
@@ -1548,6 +1548,7 @@ function paintAISimple() {
         <button type="button" class="btn primary" id="prov-apply">${isCur ? "Áp dụng lại" : `Chuyển sang ${esc(p.name)}`}</button></div>`}
     </div>
     ${fallbackSec()}
+    ${compareSec()}
     <div class="sec" id="tt-sec">${titleSecBody()}</div>
     <div class="sec"><h3>AI đang làm gì</h3><p class="sub">Muốn đổi riêng từng việc: mục «Nâng cao».</p><div class="uses">${uses}</div></div>`;
 }
@@ -1629,6 +1630,45 @@ function fallbackSec() {
       <div class="ctl"><div class="row-ctl"><select id="fb-model">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>
         <button type="button" class="btn sm" id="fb-save">Lưu</button></div></div></div></div>`;
 }
+// 2026-12-07: SO LẠI sau khi model chính dịch xong — GPT qua Aurora (1 file gộp ZH+VI) hoặc Antigravity (bridge).
+// Có bản so lại → hậu kỳ chỉ còn kiểm câu trống / còn chữ Hán (engines/translate_simple/pipeline bước 3b, 4').
+function compareSec() {
+  const c = ai.compare; if (!c) return "";
+  const A = c.aurora, G = c.agy, h = G.health || {};
+  const auOpts = [["", "Mặc định của Aurora"], ["chatgpt/gpt-6", "gpt-6 (kỹ, chậm hơn)"], ["chatgpt/gpt-5-6-mini", "gpt-5-6-mini (nhanh)"]];
+  if (A.model && !auOpts.some(([v]) => v === A.model)) auOpts.push([A.model, A.model]);
+  const auSt = A.reachable ? '<span class="ok">✓ Aurora đang trả lời</span>' : '<span class="err">Aurora không trả lời — bật cũng sẽ bỏ qua, chuyển sang Antigravity / kiểm đầy đủ</span>';
+  const agSt = !G.url ? '<span class="sub">Chưa đặt địa chỉ — Antigravity tắt.</span>'
+    : h.ok ? `<span class="ok">✓ Bridge chạy (bản ${esc(h.version || "?")})</span>${h.old ? ' <span class="err">— bản cũ, chép tools\\agy_bridge\\server.py mới sang</span>' : !h.plan ? ' <span class="err">— chưa nhận plan.txt, nên cập nhật</span>' : ""}${h.running || h.queue ? ` · đang chạy ${h.running}, chờ ${h.queue}` : ""}${h.auth && !G.has_key ? ' <span class="err">· bridge bật khoá, chưa nhập key</span>' : ""}`
+    : `<span class="err">Không kết nối được bridge (${esc(h.error || "?")})</span>`;
+  const flow = c.active ? `Đang bật: <b>${esc(c.active)}</b>. Sau khi dịch xong, AI này đối chiếu ZH ↔ VI cả phim và chỉ sửa câu sai; hậu kỳ chỉ còn kiểm câu trống / còn chữ Hán.`
+    : "Đang tắt: dịch xong → kiểm đầy đủ (xưng hô, tên, độ dài…) + vá nhiều lượt như cũ.";
+  return `<div class="sec" id="cmp-sec"><h3>So lại sau khi dịch</h3>
+    <p class="sub">${flow} Bật cả hai: chạy Aurora trước, Aurora lỗi mới dùng Antigravity. Cả hai lỗi → tự quay về kiểm đầy đủ, không hỏng job.</p>
+    <div class="field"><div class="lbl"><b>GPT qua Aurora</b><span>Gộp cả phim vào 1 file, tải lên 1 lần, soát từng khúc. ${auSt}</span></div>
+      <div class="ctl"><label class="switch"><input type="checkbox" id="cmp-au-on"${A.on ? " checked" : ""}><span></span>${A.on ? "Bật" : "Tắt"}</label></div></div>
+    <div class="field"><div class="lbl"><b>Model GPT</b><span>Chỉ model Aurora đọc được file đính kèm.</span></div>
+      <div class="ctl"><div class="row-ctl"><select id="cmp-au-model">${auOpts.map(([v, t]) => `<option value="${esc(v)}"${v === A.model ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>
+        <label class="inline" title="Số câu soát mỗi lần gọi. Cả phim vẫn là ngữ cảnh; khúc nhỏ = đầu ra ngắn, ít bị cụt.">Mỗi lần <input id="cmp-au-chunk" inputmode="numeric" size="5" value="${A.chunk_set ? esc(A.chunk) : ""}" placeholder="${esc(A.chunk)}"> câu</label></div></div></div>
+    <div class="field"><div class="lbl"><b>Antigravity (bridge)</b><span>Địa chỉ máy chạy <code>tools\\agy_bridge\\start_bridge.bat</code>. Để trống = tắt. ${agSt}</span></div>
+      <div class="ctl"><input id="cmp-agy-url" spellcheck="false" value="${esc(G.url)}" placeholder="http://127.0.0.1:8787"></div></div>
+    <div class="field"><div class="lbl"><b>Khoá bridge</b><span>Chỉ cần khi bridge đặt BRIDGE_API_KEY.</span></div>
+      <div class="ctl"><input type="text" id="cmp-agy-key" class="secret" spellcheck="false" data-lpignore="true" data-1p-ignore autocomplete="off" placeholder="${G.has_key ? "Đã lưu — dán khoá mới để thay" : "(không dùng)"}">${G.has_key ? '<label class="row small"><input type="checkbox" id="cmp-agy-clear"> Xoá khoá</label>' : ""}</div></div>
+    <div class="actions"><span class="grow"></span><button type="button" class="btn" id="cmp-save">Lưu & kiểm tra</button></div></div>`;
+}
+async function compareSave(btn) {
+  const c = ai.compare, body = {};
+  const on = $("#cmp-au-on").checked; if (on !== c.aurora.on) body.aurora_on = on;
+  const m = $("#cmp-au-model").value; if (m !== c.aurora.model) body.aurora_model = m;
+  const ch = $("#cmp-au-chunk").value.trim(); if (ch !== (c.aurora.chunk_set ? String(c.aurora.chunk) : "")) body.aurora_chunk = ch;
+  const u = $("#cmp-agy-url").value.trim(); if (u !== c.agy.url) body.agy_url = u;
+  const k = typedKey($("#cmp-agy-key")); if (k) body.agy_api_key = k;
+  if ($("#cmp-agy-clear")?.checked) body.clear_agy_key = true;
+  return act(btn, Object.keys(body).length ? "Đã lưu cài đặt so lại" : "Đã kiểm tra lại", async () => {
+    ai = Object.keys(body).length ? await api("POST", "/api/v6/ai", { compare: body }) : await api("GET", "/api/v6/ai");
+    paintAI(); paintAISimple();
+  });
+}
 async function fallbackSave(btn) {
   return act(btn, "Đã lưu model dự phòng", async () => {
     ai = await api("POST", "/api/v6/ai", { models: { review_fallback: $("#fb-model").value } });
@@ -1705,10 +1745,11 @@ function onAISimpleClick(e) {
   if (b?.id === "prov-del") return customDelete(b, aiPick);
   if (b?.id === "loc-save") return localSave(b);
   if (b?.id === "fb-save") return fallbackSave(b);
+  if (b?.id === "cmp-save") return compareSave(b);
   if (b?.id === "tt-run") return titleRun(b);
 }
 function onAISimpleChange(e) {
-  if (e.target.id === "loc-thinking") e.target.parentElement.lastChild.textContent = e.target.checked ? "Bật" : "Tắt";
+  if (e.target.id === "loc-thinking" || e.target.id === "cmp-au-on") e.target.parentElement.lastChild.textContent = e.target.checked ? "Bật" : "Tắt";
   if (e.target.id === "tt-on") return titleToggle(e.target.checked);
   if (e.target.id === "prov-sel") { aiPick = e.target.value; paintAISimple(); }
   if (e.target.id === "cp-tpl") onCpTpl();

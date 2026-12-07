@@ -266,7 +266,8 @@ def _v6_router(inst: Instance) -> APIRouter:
         b = body if isinstance(body, dict) else {}
         try:
             out = ai_models.apply(b.get("models"), plan_mode=b.get("plan_mode"), providers_cfg=b.get("providers"),
-                                  preset=b.get("preset"), preset_model=b.get("preset_model"))
+                                  preset=b.get("preset"), preset_model=b.get("preset_model"),
+                                  compare=b.get("compare"))
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         if out.get("changed"):

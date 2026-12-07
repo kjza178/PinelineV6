@@ -91,6 +91,8 @@ LLM_FILE_FIRST_KEYS = frozenset({
     "REVIEW_PARALLEL", "REVIEW_PARALLEL_DEFAULT", "REVIEW_PARALLEL_MAX",
     "REVIEW_BACKUP", "REVIEW_PASS1_MAX_UPLOAD_BYTES", "REVIEW_PASS1_CHUNK_CUES",
     "REVIEW_PASS1_ALLOW_CHAT_FALLBACK",
+    # So lại bản dịch (2026-12-07): bật/tắt ở Cài đặt → AI dịch có hiệu lực ngay
+    "AURORA_DIFF", "AURORA_DIFF_MODEL", "AURORA_DIFF_CHUNK", "AGY_BRIDGE_URL", "AGY_BRIDGE_API_KEY",
 })
 # Agent (server chat, sidecar Telegram, feeder) cùng một nguồn: file trước env.
 AGENT_FILE_FIRST_KEYS = frozenset({"AGENT_BASE_URL", "AGENT_API_KEY", "AGENT_MODEL", "AGENT_FALLBACK_MODEL"})

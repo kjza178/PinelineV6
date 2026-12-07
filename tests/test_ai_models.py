@@ -269,3 +269,83 @@ def test_settings_post_drops_exec_keys(conf, monkeypatch):
     monkeypatch.setattr(R.config, "save_config", lambda u: saved.update(u) or u)
     out = R.update_settings({"MODEL_START_CMD": "calc.exe", "TRANSLATE_MODEL": "local"})
     assert saved == {"TRANSLATE_MODEL": "local"} and out["rejected_keys"] == ["MODEL_START_CMD"]
+
+
+# ───────────── So lại bản dịch (2026-12-07): Aurora diff / Antigravity bridge ─────────────
+COMPARE_KEYS = ("AURORA_DIFF", "AURORA_DIFF_MODEL", "AURORA_DIFF_CHUNK", "AGY_BRIDGE_URL", "AGY_BRIDGE_API_KEY")
+
+
+@pytest.fixture
+def conf_cmp(conf, monkeypatch):
+    for k in COMPARE_KEYS:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(ai_models, "_aurora_reachable", lambda base: False)
+    return conf
+
+
+class _Resp:
+    status_code = 200
+
+    def __init__(self, d):
+        self._d = d
+
+    def json(self):
+        return self._d
+
+
+def test_compare_off_by_default(conf_cmp):
+    s = ai_models.snapshot()
+    c = s["compare"]
+    assert c["active"] == "" and not c["aurora"]["on"] and not c["agy"]["on"] and c["agy"]["health"] == {}
+    row = _row(s, "compare")
+    assert row["effective"] == "" and row["fixed"] and not row["legacy"]
+
+
+def test_compare_save_turns_on_aurora_and_agy(conf_cmp, monkeypatch):
+    import requests
+    monkeypatch.setattr(requests, "get", lambda url, timeout=0: _Resp(
+        {"ok": True, "version": "v1", "features": ["changes", "cancel", "plan"], "queue_size": 0, "running": []}))
+    out = ai_models.apply(compare={"aurora_on": True, "aurora_model": "chatgpt/gpt-6", "aurora_chunk": "200",
+                                   "agy_url": "http://127.0.0.1:8787/", "agy_api_key": "  secret-key-1234 "})
+    assert set(out["changed"]) == set(COMPARE_KEYS)
+    d = _file(conf_cmp)
+    assert d["AURORA_DIFF"] == "1" and d["AURORA_DIFF_MODEL"] == "chatgpt/gpt-6" and d["AURORA_DIFF_CHUNK"] == "200"
+    assert d["AGY_BRIDGE_URL"] == "http://127.0.0.1:8787" and d["AGY_BRIDGE_API_KEY"] == "secret-key-1234"
+    c = out["compare"]
+    assert c["active"] == "chatgpt/gpt-6 → antigravity"
+    assert c["agy"]["health"]["ok"] and c["agy"]["health"]["plan"] and c["agy"]["has_key"]
+    assert "secret-key-1234" not in json.dumps(out, ensure_ascii=False)        # khoá không trả về
+    # pipeline đọc đúng (cùng hàm)
+    from engines.translate_simple import agy_bridge, aurora_diff
+    assert aurora_diff.enabled() and agy_bridge.enabled()
+    # tắt lại: xoá khoá, chunk mặc định không ghi
+    out = ai_models.apply(compare={"aurora_on": False, "agy_url": "", "aurora_chunk": "300", "clear_agy_key": True})
+    d = _file(conf_cmp)
+    assert not any(k in d for k in COMPARE_KEYS if k != "AURORA_DIFF_MODEL")
+    assert out["compare"]["active"] == ""
+
+
+def test_compare_invalid_values_write_nothing(conf_cmp):
+    for bad in ({"aurora_model": "deepseek/deepseek-flash"}, {"aurora_chunk": "5"}, {"agy_url": "127.0.0.1:8787"}):
+        with pytest.raises(ValueError):
+            ai_models.apply(compare={"aurora_on": True, **bad})
+        assert "AURORA_DIFF" not in _file(conf_cmp)
+
+
+def test_compare_old_bridge_flagged(conf_cmp, monkeypatch):
+    import requests
+    monkeypatch.setattr(requests, "get", lambda url, timeout=0: _Resp({"ok": True, "version": "old", "features": []}))
+    ai_models.apply(compare={"agy_url": "http://10.0.0.5:8787"})
+    h = ai_models.snapshot()["compare"]["agy"]["health"]
+    assert h["ok"] and h["old"] and not h["plan"]
+
+
+def test_compare_bridge_down_reported(conf_cmp, monkeypatch):
+    import requests
+
+    def boom(url, timeout=0):
+        raise requests.ConnectionError("refused")
+    monkeypatch.setattr(requests, "get", boom)
+    ai_models.apply(compare={"agy_url": "http://127.0.0.1:8787"})
+    h = ai_models.snapshot()["compare"]["agy"]["health"]
+    assert h == {"ok": False, "error": "ConnectionError"}
