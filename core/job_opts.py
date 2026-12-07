@@ -189,6 +189,7 @@ def normalize(o: Mapping) -> dict[str, Any]:
         "brand_text": str(o.get("brand_text") or ""),
         "brand_logo": str(o.get("brand_logo") or "off"),
         "frame": str(o.get("frame") or "off"),
+        "sub_size": _bc.sub_size(o.get("sub_size", 1.0)),
     })
     if "brand" in o:
         out["brand"] = as_bool(o.get("brand"), False)
@@ -201,7 +202,7 @@ def normalize(o: Mapping) -> dict[str, Any]:
 # resume, run_stage mux sau đó render y hệt lần người dùng bấm. Hàng chờ ghim TOÀN BỘ opts (như V5).
 PIN_KEYS = AUDIO_KEYS + ("add_sub", "fit", "resolution", "zoom", "motion", "lut", "grain", "flip",
                          "vbitrate", "hardsub_blur", "brand", "brand_mode", "brand_text", "brand_logo",
-                         "frame")
+                         "frame", "sub_size")
 
 
 def pin_subset(o: Mapping) -> dict[str, Any]:

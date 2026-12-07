@@ -1935,6 +1935,19 @@ def _parse_flip(flip: str | None) -> tuple[bool, bool]:
     return False, False
 
 
+def _job_sub_scale(m) -> float:
+    """Cỡ chữ phụ đề của job (2026-12-07): queue_opts ghim → opts job → Cài đặt chung (batch_config) → 1.0."""
+    from core import batch_config as _bc
+    for src in ((m.data.get("queue_opts") or {}), (m.data.get("opts") or {})):
+        if isinstance(src, dict) and src.get("sub_size") not in (None, ""):
+            return _bc.sub_size(src["sub_size"])
+    try:
+        return _bc.sub_size(_bc.load().get("sub_size", 1.0))
+    except Exception as e:  # noqa: BLE001
+        print(f"[render] đọc cỡ chữ phụ đề lỗi: {e} — dùng 100%", flush=True)
+        return 1.0
+
+
 def build_video_filter(W: int, H: int, zoom: float, ocr: list[dict],
                        srt: Path | None, hardsub_blur: bool,
                        band: tuple | None = None,
@@ -1950,6 +1963,7 @@ def build_video_filter(W: int, H: int, zoom: float, ocr: list[dict],
                        brand_logo: str | None = None,
                        frame: str | None = None,
                        hs_track: dict | None = None,
+                       sub_scale: float = 1.0,
                        ) -> tuple[str, dict]:
     """Trả (filter_comma_chain_without_final_vout, meta).
 
@@ -2193,7 +2207,7 @@ def build_video_filter(W: int, H: int, zoom: float, ocr: list[dict],
         else:
             sp = str(srt_p.resolve()).replace("\\", "/").replace(":", "\\:")
         base_fs = int(float(cfg("SUB_FONT_SIZE", "36") or "36"))
-        sub_fs = max(12, int(base_fs * fscale))
+        sub_fs = max(12, int(base_fs * fscale * (sub_scale or 1.0)))
         font = (cfg("SUB_FONT", "Arial") or "Arial").replace("'", "")
         bold = 0 if (cfg("SUB_BOLD", "0") or "0") in ("0", "false", "no") else 1
         outline = int(float(cfg("SUB_OUTLINE", "2") or "2"))
@@ -2895,7 +2909,8 @@ def run_render(work_dir: str | Path, zoom: float = 1.12, add_sub: bool = True,
             censor_expr=_censor_expr(work_dir),
             wm_fracs=wm_fracs, motion=motion, lut=lut, grain=grain, fps=fps,
             work_dir=work_dir, brand=brand, brand_text=brand_text,
-            brand_mode=brand_mode, brand_logo=brand_logo, frame=frame, hs_track=hs_track)
+            brand_mode=brand_mode, brand_logo=brand_logo, frame=frame, hs_track=hs_track,
+            sub_scale=_job_sub_scale(m))
 
         total = _probe_dur(video)
         mode_n = _normalize_audio_mode(audio_mode, no_vocals.exists())

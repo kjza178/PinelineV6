@@ -962,6 +962,7 @@ const FIELDS = {
   vbitrate: { label: "Chất lượng nén", hint: "Cao = đẹp hơn, file nặng hơn.", type: "select", options: [["8M", "Cao"], ["4M", "Vừa"], ["2M", "Nhẹ"]] },
   fit: { label: "Khớp giọng với thời gian câu", hint: "Co giãn câu đọc cho vừa khoảng lời gốc.", type: "switch" },
   hardsub_blur: { label: "Che phụ đề Trung có sẵn", hint: "Làm mờ vùng chữ in trên video gốc.", type: "switch" },
+  sub_size: { label: "Cỡ chữ phụ đề", hint: "Cỡ chữ phụ đề tiếng Việt in lên video. 100% = như trước; chữ to quá thì giảm xuống 85–90%. Áp cho lần render sau.", type: "range", min: 0.6, max: 1.5, step: 0.05, fmt: pctFmt },
   zoom: { label: "Phóng to khung hình", type: "select", options: [["off", "Không"], ["1.10", "10%"], ["1.12", "12%"], ["1.15", "15%"]], adv: "video" },
   motion: { label: "Chuyển động nhẹ", hint: "Khung hình trôi chậm, giúp khác video gốc.", type: "switch", adv: "video" },
   lut: { label: "Chỉnh màu", type: "switch", adv: "video" },
@@ -980,7 +981,7 @@ const FIELDS = {
 const CFG_PANES = [
   ["voice", "Giọng đọc", "Giọng và tốc độ lồng tiếng mặc định cho job mới.", [["Lồng tiếng", ["voice", "speed", "tts_engine"]], ["Nhận dạng lời thoại gốc", ["asr_engine", "ocr"]]]],
   ["audio", "Âm thanh", "Trộn giọng Việt với nhạc và tiếng động.", [["Âm nền", ["audio_mode"]], ["Âm lượng", ["voice_vol", "orig_vol"]]]],
-  ["video", "Hình ảnh", "Chất lượng video xuất ra và các hiệu ứng giúp video khác bản gốc.", [["Xuất video", ["resolution", "vbitrate", "fit", "hardsub_blur"]]]],
+  ["video", "Hình ảnh", "Chất lượng video xuất ra và các hiệu ứng giúp video khác bản gốc.", [["Xuất video", ["resolution", "vbitrate", "fit", "hardsub_blur"]], ["Phụ đề", ["sub_size"]]]],
   ["brand", "Thương hiệu", "Tên kênh, logo và khung viền trên video.", [["Nhận diện kênh", ["brand_mode", "brand_text", "brand_logo", "frame"]]]],
 ];
 let cfg = null;

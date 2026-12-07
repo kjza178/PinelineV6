@@ -51,6 +51,7 @@ DEFAULTS: dict[str, Any] = {
     "frame": "off",
     "render_speed": 1.0,
     "hardsub_blur": True,
+    "sub_size": 1.0,          # 2026-12-07: hệ số cỡ chữ phụ đề Việt khi render (0.6–1.5; 1 = như cũ)
 }
 
 CHOICES: dict[str, tuple[str, ...]] = {
@@ -88,7 +89,18 @@ LABELS: dict[str, str] = {
     "frame": "Khung",
     "render_speed": "Tốc độ Render (Lách bản quyền)",
     "hardsub_blur": "Che hardsub (blur/stretch)",
+    "sub_size": "Cỡ chữ phụ đề",
 }
+SUB_SIZE_MIN, SUB_SIZE_MAX = 0.6, 1.5
+
+
+def sub_size(v: Any) -> float:
+    """Hệ số cỡ chữ phụ đề, kẹp SUB_SIZE_MIN..SUB_SIZE_MAX; sai/trống → 1.0."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 1.0
+    return round(max(SUB_SIZE_MIN, min(SUB_SIZE_MAX, f)), 2)
 
 
 def _now() -> str:
@@ -121,6 +133,8 @@ def _coerce(key: str, val: Any) -> Any:
             return f"{f:.2f}"
         except ValueError:
             return "1.12"
+    if key == "sub_size":
+        return sub_size(val)
     base = DEFAULTS[key]
     if isinstance(base, bool):
         if isinstance(val, str):

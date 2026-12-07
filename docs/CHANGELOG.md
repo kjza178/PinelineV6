@@ -1,6 +1,10 @@
 # CHANGELOG — V6
 
 ## 2026-12-07
+- **Cỡ chữ phụ đề khi render chỉnh được**: Cài đặt → Hình ảnh → «Phụ đề» → «Cỡ chữ phụ đề» (60–150%, mặc định 100% =
+  như cũ). Opt chung `sub_size` (core/batch_config, kẹp 0.6–1.5), đi theo job như các opt render khác (ghim vào
+  queue_opts khi chạy / Mux tay); job cũ chưa ghim → lấy giá trị đang chọn trong Cài đặt. Render: cỡ = SUB_FONT_SIZE
+  (36) × chiều cao/720 × sub_size (`render._job_sub_scale`). tests/test_sub_size.py. **Restart server.**
 - **Cài đặt → AI dịch: thêm mục «So lại sau khi dịch»** (trước chỉ bật được bằng khoá config gõ tay): bật/tắt GPT qua
   Aurora (`AURORA_DIFF`), chọn model GPT (`AURORA_DIFF_MODEL`, chỉ chatgpt/… aurora/…), số câu mỗi lần
   (`AURORA_DIFF_CHUNK`, 20–1000), địa chỉ + khoá Antigravity bridge (`AGY_BRIDGE_URL`, `AGY_BRIDGE_API_KEY` — khoá không
