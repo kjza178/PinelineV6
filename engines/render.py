@@ -2177,7 +2177,9 @@ def build_video_filter(W: int, H: int, zoom: float, ocr: list[dict],
             f"[wb{i}][wbl{i}]overlay={rx}:{ry}{ov_en}"
         )
 
-    fscale = max(1.0, H / 720.0)
+    # 2026-12-07: tỉ lệ theo CẠNH NGẮN (trước: chiều cao) — phim dọc 1080×1920 bị nhân 2,67× (chữ 45 → 120px, tràn
+    # khung). Phim ngang: cạnh ngắn = chiều cao → không đổi.
+    fscale = max(1.0, min(W, H) / 720.0)
     ocr_fs = max(18, int(26 * fscale))
     ocr_bw, ocr_bh = max(160, int(220 * fscale)), max(32, int(42 * fscale))
     for e in ocr:
@@ -2248,10 +2250,11 @@ def build_video_filter(W: int, H: int, zoom: float, ocr: list[dict],
                 print(f"[render] sub Việt bám {len(mvs)} dải hardsub: {n_ev} câu, MarginV {sorted(set(mvs))}",
                       flush=True)
         parts.append(
+            # Phim dọc (H > W): WrapStyle=0 — khung hẹp, câu dài phải tự xuống dòng thay vì tràn ra ngoài mép.
             # WrapStyle=2: KHÔNG soft-wrap — chỉ xuống dòng khi có \N.
             # (WrapStyle=1 vẫn bẻ dòng khi text rộng hơn khung — gây 2 dòng dù CUT.)
             f"subtitles='{sp}':force_style='FontName={font},FontSize={sub_fs},"
-            f"PlayResX={W},PlayResY={H},WrapStyle=2,"
+            f"PlayResX={W},PlayResY={H},WrapStyle={0 if H > W else 2},"
             f"PrimaryColour={pri},OutlineColour={outc},BackColour=&H00000000,"
             f"BorderStyle=1,Outline={outline},Shadow={shadow},Alignment={align},"
             f"MarginV={mv},MarginL={ml},MarginR={mr},Bold={bold}'"

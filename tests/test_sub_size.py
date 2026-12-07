@@ -47,3 +47,16 @@ def test_filter_font_size_scaled(tmp_path, monkeypatch, scale, expect):
     vf, _ = render.build_video_filter(1920, 1080, 1.0, [], srt, False, motion=False, lut=False, grain="off",
                                       brand=False, frame="off", sub_scale=scale)
     assert int(re.search(r"FontSize=(\d+)", vf).group(1)) == expect
+
+
+@pytest.mark.parametrize("W,H,expect,wrap", [(1920, 1080, 54, 2), (1280, 720, 36, 2), (1080, 1920, 54, 0),
+                                             (720, 1280, 36, 0)])
+def test_portrait_scales_by_short_side_and_wraps(tmp_path, monkeypatch, W, H, expect, wrap):
+    """Phim dọc 1080×1920 trước bị nhân theo chiều cao (36 → 96px, tràn khung); nay theo cạnh ngắn + tự xuống dòng."""
+    monkeypatch.setattr(render, "cfg", lambda k, d=None: d)
+    srt = tmp_path / "sub.srt"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\ntiếp xúc với thân phận\n", encoding="utf-8")
+    vf, _ = render.build_video_filter(W, H, 1.0, [], srt, False, motion=False, lut=False, grain="off",
+                                      brand=False, frame="off")
+    assert int(re.search(r"FontSize=(\d+)", vf).group(1)) == expect
+    assert f"WrapStyle={wrap}" in vf

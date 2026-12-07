@@ -1,6 +1,11 @@
 # CHANGELOG — V6
 
 ## 2026-12-07
+- **Fix phụ đề phim DỌC quá to / tràn khung**: cỡ chữ (và chữ dịch đè chữ trên hình, lề dưới) nhân theo `chiều cao ÷ 720`
+  → phim dọc 1080×1920 bị nhân 2,67× (SUB_FONT_SIZE 45 → 120px, câu tràn hai mép). Nay nhân theo CẠNH NGẮN
+  (`min(W,H) ÷ 720`): dọc 1080×1920 = như ngang 1080p (45 → 67px); phim ngang không đổi. Phim dọc dùng WrapStyle=0 (câu dài
+  tự xuống dòng trong lề) thay vì 2 (không bẻ dòng → tràn). tests/test_sub_size.py. **Restart server; render lại job
+  muốn sửa.**
 - **Cỡ chữ phụ đề khi render chỉnh được**: Cài đặt → Hình ảnh → «Phụ đề» → «Cỡ chữ phụ đề» (60–150%, mặc định 100% =
   như cũ). Opt chung `sub_size` (core/batch_config, kẹp 0.6–1.5), đi theo job như các opt render khác (ghim vào
   queue_opts khi chạy / Mux tay); job cũ chưa ghim → lấy giá trị đang chọn trong Cài đặt. Render: cỡ = SUB_FONT_SIZE
