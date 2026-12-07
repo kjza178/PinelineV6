@@ -121,6 +121,7 @@ Sửa khi: dịch sai / thừa / thiếu ý; lỗi đồng âm do nhận dạng 
 收烟 → tiệc mừng thọ, 玉露 → dự tuyển, 破账单 → Phá Chướng Đan); câu Hán-Việt cứng nhắc → Việt hoá tự nhiên, đời thường
 (xưng hô hiện đại nếu là phim đô thị); tên nhân vật / thuật ngữ không thống nhất (VD họ 丁 là Đinh, không dùng Dinh).
 Câu đã ổn: KHÔNG đụng tới, không «sửa vặt» cho có.
+Câu VI chỉ có «…» = chưa dịch → dịch mới (bắt buộc ghi vào kết quả).
 
 KẾT QUẢ — chỉ ghi file `{out.as_posix()}`, nội dung là MẢNG JSON gồm DUY NHẤT các câu cần sửa:
 [{{"i": 12, "vi": "câu tiếng Việt mới", "why": "lý do ngắn (≤ 15 chữ)"}}, ...]

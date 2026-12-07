@@ -113,7 +113,7 @@ def test_stop_between_chunks(cfg):
 def test_disabled_by_default(cfg):
     assert ad.enabled() is False
     cfg["AURORA_DIFF"] = "1"
-    assert ad.enabled() is True and ad.mode() == "replace"
+    assert ad.enabled() is True
 
 
 def test_parse_changes_variants():

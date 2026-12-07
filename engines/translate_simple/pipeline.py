@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import agy_bridge, aurora_diff, cfg, gate, post, repair, stage_draft, stage_review, suggest, validate
 from .plan_view import PlanView
-from .script_store import ScriptStore, is_manual
+from .script_store import ScriptStore, has_cjk, is_manual
 
 STAGE = "translate"
 INFERRED = "plan_inferred.json"
@@ -266,6 +266,53 @@ def _review_missing(store: ScriptStore, pv: PlanView, plan: dict, flags: dict, *
     return info, flags
 
 
+def _lite_bad(store: ScriptStore) -> dict:
+    """Câu (không rác, không tay) TRỐNG hoặc CÒN CHỮ HÁN → {i: [cờ]} (cùng dạng validate để cổng đọc)."""
+    out: dict = {}
+    for r in store.rows:
+        if r.get("junk") or r.get("i") is None or is_manual(r):
+            continue
+        vi = (r.get("vi") or "").strip()
+        if not vi:
+            out[int(r["i"])] = [{"code": "empty", "why": "câu trống"}]
+        elif has_cjk(vi):
+            out[int(r["i"])] = [{"code": "cjk", "why": "còn chữ Hán"}]
+    return out
+
+
+def _lite_fix(store: ScriptStore, pv: PlanView, plan: dict, *, model, stop_check=None, progress=None) -> tuple[dict, dict]:
+    """Hậu kỳ sau bản so lại (2026-12-07): câu trống / còn chữ Hán → 1 lượt dịch lại CHỈ các câu đó (lô nhỏ) → còn
+    chữ Hán thì gỡ (cờ mềm cjk_stripped, như 5a). Trả (cờ còn lại, thống kê)."""
+    bad = _lite_bad(store)
+    info = {"n_bad": len(bad)}
+    if bad:
+        for r in store.rows:
+            if r.get("i") is not None and int(r["i"]) in bad:
+                r.pop("rv", None)
+        if progress:
+            progress(f"kiểm nhẹ: {len(bad)} câu trống / còn chữ Hán → dịch lại", force_write=True)
+        try:
+            st = stage_review.run(store, pv, model=model, stop_check=stop_check, progress=progress,
+                                  batch=cfg.missing_batch())
+            info["retry"] = {"n_ok": st.get("n_ok", 0), "n_left": st.get("n_left", 0)}
+        except Exception as e:  # noqa: BLE001
+            if "stopped by user" in str(e).lower():
+                raise
+            print(f"[simple] kiểm nhẹ: dịch lại lỗi {type(e).__name__}: {e}", flush=True)
+            info["retry_error"] = str(e)[:200]
+        got = [r for r in store.rows if r.get("i") is not None and int(r["i"]) in bad]
+        post.apply(store, plan, got)
+        bad = _lite_bad(store)
+        stripped = _strip_residual_cjk(store, bad) if bad else []
+        if stripped:
+            info["cjk_stripped"] = stripped[:50]
+            store.note("cjk_strip", None, f"gỡ chữ Hán sót ở {len(stripped)} câu: {stripped[:30]}")
+    store.write()
+    info["left"] = len([1 for fl in bad.values() if any(f["code"] in ("empty", "cjk") for f in fl)])
+    store.note("lite_check", None, f"kiểm nhẹ sau bản so lại: {info}")
+    return bad, info
+
+
 _CJK_CHARS = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uff0f\uff1a-\uff20]+")
 
 
@@ -432,46 +479,31 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
                 extra["pair_fill_prev"] = len(prev)
         if stop_check():
             raise RuntimeError("stopped by user")
-        # 3) review theo lô. 2026-12-07: nhánh dự phòng Antigravity (agy_bridge, MẶC ĐỊNH TẮT — chỉ khi có
-        # AGY_BRIDGE_URL): replace = thay lượt này; post = soát thêm sau. Bridge lỗi / quá giờ → None → review gốc.
+        # 3) DỊCH: review theo lô bằng model chính (deepseek…; lỗi → dự phòng Aurora / local như cũ)
         pair_raw: list[dict] = []
-        # aurora_diff (2026-12-07, MẶC ĐỊNH TẮT — AURORA_DIFF=1): 1 file gộp INDEX/ZH/VI lên Aurora, soát từng khúc,
-        # chỉ nhận câu sửa. Nhánh làm dở (khúc lỗi) → stage_review làm nốt câu chưa soát.
-        rstats = None
-        if aurora_diff.enabled() and aurora_diff.mode() == "replace":
-            rstats = aurora_diff.run(store, rereview=rereview or force, progress=prog, stop_check=stop_check,
-                                     plan=pv.block_for)
-        if rstats is None and agy_bridge.enabled() and agy_bridge.mode() == "replace":
-            rstats = agy_bridge.run(store, rereview=rereview or force, progress=prog, stop_check=stop_check)
-        if rstats is not None and rstats.get("n_left"):
-            alt = rstats
-            rstats = stage_review.run(store, pv, model=model, stop_check=stop_check, progress=prog, rereview=False,
-                                      pair_sink=pair_raw if cfg.suggest_pairs() else None)
-            rstats["diff_review"] = alt
-            # soát LẠI: câu của khúc lỗi còn rv=1 từ trước → review gốc (rereview=False) không làm → giữ bản cũ, báo thật
-            uncovered = max(0, int(alt["n_left"]) - int(rstats.get("n_todo") or 0))
-            if uncovered:
-                rstats["n_left"] = int(rstats.get("n_left") or 0) + uncovered
-            store.note("review", None, f"nhánh diff còn {alt['n_left']} câu → review gốc làm nốt")
-        if rstats is None:
-            rstats = stage_review.run(store, pv, model=model, stop_check=stop_check, progress=prog,
-                                      rereview=rereview or force,
-                                      pair_sink=pair_raw if cfg.suggest_pairs() else None)
-            if aurora_diff.enabled() and aurora_diff.mode() == "post":
-                a_post = aurora_diff.run(store, rereview=True, progress=prog, stop_check=stop_check, plan=pv.block_for)
-                if a_post:
-                    rstats["aurora_diff_post"] = a_post
-            if agy_bridge.enabled() and agy_bridge.mode() == "post":
-                agy_post = agy_bridge.run(store, rereview=True, progress=prog, stop_check=stop_check)
-                if agy_post:
-                    rstats["agy_bridge_post"] = agy_post
+        rstats = stage_review.run(store, pv, model=model, stop_check=stop_check, progress=prog,
+                                  rereview=rereview or force,
+                                  pair_sink=pair_raw if cfg.suggest_pairs() else None)
+        # 3b) SO LẠI (2026-12-07, MẶC ĐỊNH TẮT): GPT qua Aurora (AURORA_DIFF=1, 1 file gộp INDEX/ZH/VI) hoặc Antigravity
+        # (AGY_BRIDGE_URL) đối chiếu ZH ↔ VI cả phim, chỉ trả câu cần sửa. Aurora không làm được → thử agy.
+        # Có bản so lại → bản dịch coi như đã soát kỹ: hậu kỳ chỉ còn KIỂM NHẸ (câu trống / còn chữ Hán) — bỏ
+        # pair_fill, kiểm xưng hô, vá nhiều lượt, vá dự phòng, lượt câu thiếu (quyết định chủ dự án 07/12).
+        compared = None
+        if aurora_diff.enabled():
+            compared = aurora_diff.run(store, rereview=True, progress=prog, stop_check=stop_check, plan=pv.block_for)
+        if compared is None and agy_bridge.enabled():
+            compared = agy_bridge.run(store, rereview=True, progress=prog, stop_check=stop_check)
+        if compared is not None:
+            rstats["compare"] = compared
         # R1.1: soát LẠI mà còn câu chưa soát lại được (lô lỗi) — các câu đó giữ bản cũ (rv=1 từ trước) nên cổng
         # vẫn có thể done; phải nói thật ra ngoài thay vì «đủ bản dịch».
         rereview_left = int(rstats.get("n_left") or 0) if (rereview and not force) else 0
+        if compared is not None and not compared.get("n_left"):
+            rereview_left = 0               # câu deepseek soát lại hỏng đã được bản so lại soát
         if rereview_left:
             rstats["rereview_left"] = rereview_left
             store.note("review", None, f"soát lại CHƯA xong: {rereview_left}/{rstats.get('n_todo')} câu giữ bản cũ")
-        if cfg.pair_fill() and store.lang != "en":      # bổ sung cặp XƯNG HÔ — chỉ tiếng Việt
+        if compared is None and cfg.pair_fill() and store.lang != "en":      # bổ sung cặp XƯNG HÔ — chỉ tiếng Việt
             from . import pair_fill
             pf = pair_fill.run(store.rows, pv, model=cfg.pair_fill_model(wd), conf_review=cfg.conf_min(),
                                min_n=cfg.pair_fill_min(), conf_min=cfg.pair_fill_conf(), stop_check=stop_check)
@@ -482,51 +514,58 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
                        + (f" · lỗi: {pf['error']}" if pf.get("error") else ""))
         if extra:
             rstats.update(extra)
-        # 4) hậu kỳ tất định + kiểm
-        post.apply(store, plan)
-        flags = validate.validate(store.rows, pv, cfg.conf_min(), lang=store.lang)
-        store.write()
-        prog(f"kiểm: {len(flags)} câu bị cờ", force_write=True)
-        # 5) vá câu bị cờ (bỏ qua khi cloud chết hẳn: review không lô nào qua)
         rlog: list[dict] = []
-        cloud_dead = rstats["n_todo"] > 0 and rstats["n_ok"] == 0
-        if flags and not cloud_dead:
-            flags, rlog = repair.run(store, pv, flags, model=model, stop_check=stop_check, progress=prog)
-            # port V5 fix 2026-11-20 (cjk-backup-repair): sau vá bằng model chính còn câu cờ CỨNG (sót chữ Hán / trống)
-            # → 1 lượt vá bằng model dự phòng (SIMPLE_FALLBACK_MODEL) thay vì để cổng park cả job vì 1 chữ Hán sót.
-            bmodel = cfg.fallback_model(model)
-            if flags and bmodel:
-                hard = {i: fl for i, fl in flags.items() if any((f.get("code") or "") in ("cjk", "empty") for f in fl)}
-                if hard:
-                    print(f"[simple] {len(hard)} câu cjk/empty sau vá {model} → vá lại bằng dự phòng {bmodel}", flush=True)
-                    soft = {i: fl for i, fl in flags.items() if i not in hard}
-                    try:
-                        hard_left, blog = repair.run(store, pv, hard, model=bmodel, stop_check=stop_check,
-                                                     progress=prog, rounds=1, pinned=True)
-                    except Exception as e_b:  # noqa: BLE001 — dự phòng lỗi thì giữ cờ cũ, cổng quyết như trước
-                        print(f"[simple] vá dự phòng {bmodel} lỗi: {type(e_b).__name__}: {e_b}", flush=True)
-                        if "stopped by user" in str(e_b):
-                            raise
-                        hard_left, blog = hard, []
-                    for e in blog:
-                        e["backup"] = bmodel
-                    rlog.extend(blog)
-                    flags = {**soft, **hard_left}
-                    rstats["repair_backup"] = {"model": bmodel, "n": len(hard), "left": len(hard_left),
-                                               "fixed": len(hard) - len(hard_left)}
-        # 5a) 2026-11-21: vẫn sót chữ Hán ở vài câu → gỡ chữ Hán, cho chạy tiếp (cờ mềm), không park cả job
-        stripped = _strip_residual_cjk(store, flags) if flags else []
-        if stripped:
-            rstats["cjk_stripped"] = {"n": len(stripped), "i": stripped[:50]}
-            store.note("cjk_strip", None, f"gỡ chữ Hán sót ở {len(stripped)} câu: {stripped[:30]}")
-            print(f"[simple] gỡ chữ Hán sót ở {len(stripped)} câu (sau vá) → chạy tiếp, xem lại ở Lời thoại: "
-                  f"{stripped[:20]}", flush=True)
-        store.write()
-        # 5b) fix 2026-11-13: còn câu chưa soát → 1 lượt review CHỈ các câu đó (lô nhỏ); rồi ≤ ngưỡng → nhận nháp
         miss_info = None
-        if store.n_unreviewed() > 0 and not cloud_dead:
-            miss_info, flags = _review_missing(store, pv, plan, flags, model=model, stop_check=stop_check,
-                                               progress=prog)
+        if compared is not None:
+            # 4') KIỂM NHẸ sau bản so lại: hậu kỳ tất định (dấu nghìn, gỡ lặp ASR, khoá thuật ngữ — không gọi AI) rồi
+            # chỉ tìm câu TRỐNG / CÒN CHỮ HÁN → 1 lượt dịch lại đúng các câu đó → còn chữ Hán thì gỡ (cờ mềm).
+            post.apply(store, plan)
+            flags, lite = _lite_fix(store, pv, plan, model=model, stop_check=stop_check, progress=prog)
+            rstats["lite_check"] = lite
+        else:
+            # 4) hậu kỳ tất định + kiểm
+            post.apply(store, plan)
+            flags = validate.validate(store.rows, pv, cfg.conf_min(), lang=store.lang)
+            store.write()
+            prog(f"kiểm: {len(flags)} câu bị cờ", force_write=True)
+            # 5) vá câu bị cờ (bỏ qua khi cloud chết hẳn: review không lô nào qua)
+            cloud_dead = rstats["n_todo"] > 0 and rstats["n_ok"] == 0
+            if flags and not cloud_dead:
+                flags, rlog = repair.run(store, pv, flags, model=model, stop_check=stop_check, progress=prog)
+                # port V5 fix 2026-11-20 (cjk-backup-repair): sau vá bằng model chính còn câu cờ CỨNG (sót chữ Hán / trống)
+                # → 1 lượt vá bằng model dự phòng (SIMPLE_FALLBACK_MODEL) thay vì để cổng park cả job vì 1 chữ Hán sót.
+                bmodel = cfg.fallback_model(model)
+                if flags and bmodel:
+                    hard = {i: fl for i, fl in flags.items() if any((f.get("code") or "") in ("cjk", "empty") for f in fl)}
+                    if hard:
+                        print(f"[simple] {len(hard)} câu cjk/empty sau vá {model} → vá lại bằng dự phòng {bmodel}", flush=True)
+                        soft = {i: fl for i, fl in flags.items() if i not in hard}
+                        try:
+                            hard_left, blog = repair.run(store, pv, hard, model=bmodel, stop_check=stop_check,
+                                                         progress=prog, rounds=1, pinned=True)
+                        except Exception as e_b:  # noqa: BLE001 — dự phòng lỗi thì giữ cờ cũ, cổng quyết như trước
+                            print(f"[simple] vá dự phòng {bmodel} lỗi: {type(e_b).__name__}: {e_b}", flush=True)
+                            if "stopped by user" in str(e_b):
+                                raise
+                            hard_left, blog = hard, []
+                        for e in blog:
+                            e["backup"] = bmodel
+                        rlog.extend(blog)
+                        flags = {**soft, **hard_left}
+                        rstats["repair_backup"] = {"model": bmodel, "n": len(hard), "left": len(hard_left),
+                                                   "fixed": len(hard) - len(hard_left)}
+            # 5a) 2026-11-21: vẫn sót chữ Hán ở vài câu → gỡ chữ Hán, cho chạy tiếp (cờ mềm), không park cả job
+            stripped = _strip_residual_cjk(store, flags) if flags else []
+            if stripped:
+                rstats["cjk_stripped"] = {"n": len(stripped), "i": stripped[:50]}
+                store.note("cjk_strip", None, f"gỡ chữ Hán sót ở {len(stripped)} câu: {stripped[:30]}")
+                print(f"[simple] gỡ chữ Hán sót ở {len(stripped)} câu (sau vá) → chạy tiếp, xem lại ở Lời thoại: "
+                      f"{stripped[:20]}", flush=True)
+            store.write()
+            # 5b) fix 2026-11-13: còn câu chưa soát → 1 lượt review CHỈ các câu đó (lô nhỏ); rồi ≤ ngưỡng → nhận nháp
+            if store.n_unreviewed() > 0 and not cloud_dead:
+                miss_info, flags = _review_missing(store, pv, plan, flags, model=model, stop_check=stop_check,
+                                                   progress=prog)
         accepted, unrev_tol = _accept_unreviewed(store)
         if n_junk or miss_info or accepted:
             rstats["junk"] = n_junk

@@ -1,14 +1,14 @@
 """Nhánh dự phòng: soát bản dịch bằng Antigravity (agy) qua bridge HTTP (tools/agy_bridge/server.py) — MẶC ĐỊNH TẮT.
 
 2026-12-07. Bật khi có khoá AGY_BRIDGE_URL (env hoặc pineline.config.json), vd http://127.0.0.1:8787.
-  AGY_BRIDGE_MODE     replace (thay lượt review cloud) | post (soát thêm SAU review cloud)   (replace)
   AGY_BRIDGE_API_KEY  khoá X-API-Key nếu bridge bật BRIDGE_API_KEY
   AGY_BRIDGE_TIMEOUT  giây tối đa chờ 1 job; trống = tự tính theo số câu (≥ 15 phút)
   AGY_BRIDGE_PROMPT   yêu cầu bổ sung gửi kèm
 
 Gửi 2 file SRT (ZH + VI nháp, đánh số 1..N theo các câu cần soát). Bridge chỉ trả CÁC CÂU CẦN SỬA {i, vi, why};
 ở đây thay đúng câu đó (ghi trace «agy_bridge»), câu khác giữ nguyên; mọi câu đã gửi được tính là đã soát (rv=1).
-Bridge tắt / lỗi / quá giờ → trả None để pipeline chạy lượt review gốc (không hỏng job). Bấm Dừng → huỷ job ở bridge.
+Chạy SAU lượt dịch bằng model chính (pipeline bước 3b — «so lại», khi Aurora diff tắt / lỗi). Bridge tắt / lỗi /
+quá giờ → trả None: giữ bản model chính, hậu kỳ đầy đủ như cũ (không hỏng job). Bấm Dừng → huỷ job ở bridge.
 Bridge bản cũ (chưa có /changes) → lấy SRT đầy đủ ở /result và tự so ra câu khác.
 """
 from __future__ import annotations
@@ -30,11 +30,6 @@ def _key(name: str, default: str = "") -> str:
 
 def enabled() -> bool:
     return bool(_key("AGY_BRIDGE_URL"))
-
-
-def mode() -> str:
-    m = _key("AGY_BRIDGE_MODE", "replace").lower()
-    return m if m in ("replace", "post") else "replace"
 
 
 def _ts(sec) -> str:
@@ -97,7 +92,7 @@ def _fetch_changes(rq, base: str, job_id: str, headers: dict, sent_vi: list[str]
 def run(store, *, rereview: bool = False, progress: Callable | None = None, stop_check: Callable | None = None,
         save_method: str = "write") -> dict | None:
     """Soát các câu chưa soát (rereview: mọi câu) qua bridge. Trả thống kê như stage_review.run, hoặc None = dùng
-    lượt review gốc. Câu tay (manual) / rác (junk) không gửi, không bị đụng."""
+    hậu kỳ đầy đủ. Câu tay (manual) / rác (junk) không gửi, không bị đụng."""
     base = _key("AGY_BRIDGE_URL").rstrip("/")
     if not base:
         return None

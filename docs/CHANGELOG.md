@@ -1,6 +1,14 @@
 # CHANGELOG — V6
 
 ## 2026-12-07
+- **Luồng dịch gọn khi có bản «so lại»** (quyết định chủ dự án): deepseek DỊCH (dự phòng Aurora / local như cũ) →
+  GPT qua Aurora (`AURORA_DIFF=1`) hoặc Antigravity (`AGY_BRIDGE_URL`) SO LẠI cả phim, chỉ trả câu sửa → hậu kỳ chỉ
+  KIỂM NHẸ: hậu kỳ tất định (dấu nghìn / gỡ lặp ASR / khoá thuật ngữ, không gọi AI) + câu TRỐNG / CÒN CHỮ HÁN → 1 lượt
+  dịch lại đúng các câu đó → còn chữ Hán thì gỡ (cờ mềm) → cổng. Bỏ (chỉ khi có bản so lại): pair_fill, kiểm xưng
+  hô, vá nhiều lượt, vá dự phòng, lượt câu thiếu. Không bật / so lại lỗi → hậu kỳ đầy đủ như cũ. Bỏ chế độ
+  replace/post (`AURORA_DIFF_MODE`, `AGY_BRIDGE_MODE`): V6 không có bản nháp nên so lại luôn chạy SAU deepseek; câu VI
+  trống trong bản gửi → model dịch mới. `pipeline._lite_fix`; tests/test_simple_compare_lite.py. **Restart server**
+  (bridge: chép lại tools/agy_bridge/server.py).
 - **Kiểm Aurora đã vá upload ghim account**: `scripts/aurora_two_file_test.py` — upload sub.zh.srt → account A, upload
   sub.vi.srt KÈM `X-Aurora-Account-Id: A` (phải trả lại A), chat với CẢ 2 file_id → câu cần sửa; mẫu 8 câu cài sẵn 4 lỗi
   (chữ Hán sót, 剑股份, Dinh→Đinh, 破账单). `--merged` để so cách gộp 1 file, `--zh/--vi` cho file thật. `llm.aurora_upload_file`

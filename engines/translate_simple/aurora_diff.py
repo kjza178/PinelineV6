@@ -5,11 +5,11 @@ account → chat chỉ đọc được 1 file → `{"changes": []}`. Header X-Au
   1) gộp CẢ PHIM vào MỘT file `sub_zh_vi.txt` («INDEX\\tZH\\tVI»; đuôi .tsv bị Aurora trả 400) → upload 1 lần;
   2) giữ file_id + account_id đó, soát từng khúc INDEX a..b (model đọc cả phim làm ngữ cảnh, đầu ra nhỏ);
   3) model chỉ trả câu CẦN SỬA → diff_review kiểm + thay.
-Khúc lỗi → câu của khúc đó để lại cho lượt review gốc (pipeline chạy stage_review cho phần còn thiếu).
+Chạy SAU lượt dịch bằng model chính (pipeline bước 3b — «so lại»); có bản so lại thì hậu kỳ chỉ kiểm nhẹ (câu trống /
+còn chữ Hán). Khúc lỗi → câu khúc đó giữ bản model chính.
 
 Khoá (env / pineline.config.json):
   AURORA_DIFF          1 = bật (0)
-  AURORA_DIFF_MODE     replace (thay review cloud) | post (soát thêm sau review cloud)   (replace)
   AURORA_DIFF_MODEL    model ChatGPT (trống = model mặc định của Aurora)
   AURORA_DIFF_CHUNK    số câu soát mỗi lần gọi (300)
   AURORA_DIFF_MAX_TOKENS  trần token đầu ra mỗi lần (12000)
@@ -46,11 +46,6 @@ def enabled() -> bool:
     return _key("AURORA_DIFF", "0").lower() in ("1", "true", "yes", "on")
 
 
-def mode() -> str:
-    m = _key("AURORA_DIFF_MODE", "replace").lower()
-    return m if m in ("replace", "post") else "replace"
-
-
 def build_prompt(a: int, b: int, n: int, plan: str = "", extra: str = "") -> str:
     plan = f"\nKẾ HOẠCH PHIM cho khúc này (tên nhân vật, XƯNG HÔ BẮT BUỘC, thuật ngữ — theo đúng):\n{plan}\n" if plan.strip() else ""
     extra = f"\nYêu cầu bổ sung:\n{extra.strip()}\n" if extra.strip() else ""
@@ -61,6 +56,7 @@ soát các câu INDEX {a}..{b} (trong tổng {n}).
 Sửa khi: dịch sai / thừa / thiếu ý; lỗi đồng âm do nhận dạng giọng nói tiếng Trung (VD 五十境/武石/舞狮 → Võ Sư,
 收烟 → tiệc mừng thọ, 破账单 → Phá Chướng Đan); còn sót chữ Hán; câu Hán-Việt cứng nhắc → tự nhiên, đời thường;
 tên nhân vật / thuật ngữ không thống nhất (VD họ 丁 là Đinh, không dùng Dinh). Câu đã ổn: KHÔNG đụng, không sửa vặt.
+Câu có VI trống = chưa dịch → dịch mới (bắt buộc trả về).
 Giữ cách viết số như bản nháp (số viết bằng chữ để lồng tiếng đọc) — không đổi sang chữ số.
 {plan}
 Chỉ trả về JSON: {{"changes": [{{"i": INDEX, "vi": "cả câu tiếng Việt mới", "why": "lý do ngắn"}}]}} — DUY NHẤT các câu
