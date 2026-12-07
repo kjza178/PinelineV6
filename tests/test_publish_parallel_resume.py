@@ -79,7 +79,7 @@ def test_skip_only_targeted_upload(pub, monkeypatch):
     seen = {}
 
     def fake(job_id, account_id=None, **k):
-        for _ in range(30):
+        for _ in range(100):                       # ~5 s: đủ rộng cho runner Windows chậm khởi động luồng
             try:
                 ap._check_skip()
             except ap.UploadSkipped:
@@ -93,7 +93,14 @@ def test_skip_only_targeted_upload(pub, monkeypatch):
           for j in ("J1", "J2")]
     for t in ts:
         t.start()
-    time.sleep(0.3)
+    # Đợi tới khi lượt J1 thật sự đang đăng (đã đăng ký khoá bỏ qua) thay vì ngủ cố định 0,3 s —
+    # CI Windows có lần luồng chưa vào kịp → request_skip_upload trả ok=False (chập chờn).
+    deadline = time.time() + 4.0
+    while time.time() < deadline:
+        with ap._lock:
+            if any(k.split("|", 1)[0] == "J1" for k in ap._skip_keys):
+                break
+        time.sleep(0.02)
     r = ap.request_skip_upload("J1")
     for t in ts:
         t.join()
