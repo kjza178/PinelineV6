@@ -20,7 +20,7 @@ import re
 import time
 from pathlib import Path
 
-from . import agy_bridge, cfg, gate, post, repair, stage_draft, stage_review, suggest, validate
+from . import agy_bridge, aurora_diff, cfg, gate, post, repair, stage_draft, stage_review, suggest, validate
 from .plan_view import PlanView
 from .script_store import ScriptStore, is_manual
 
@@ -435,13 +435,32 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
         # 3) review theo lô. 2026-12-07: nhánh dự phòng Antigravity (agy_bridge, MẶC ĐỊNH TẮT — chỉ khi có
         # AGY_BRIDGE_URL): replace = thay lượt này; post = soát thêm sau. Bridge lỗi / quá giờ → None → review gốc.
         pair_raw: list[dict] = []
+        # aurora_diff (2026-12-07, MẶC ĐỊNH TẮT — AURORA_DIFF=1): 1 file gộp INDEX/ZH/VI lên Aurora, soát từng khúc,
+        # chỉ nhận câu sửa. Nhánh làm dở (khúc lỗi) → stage_review làm nốt câu chưa soát.
         rstats = None
-        if agy_bridge.enabled() and agy_bridge.mode() == "replace":
+        if aurora_diff.enabled() and aurora_diff.mode() == "replace":
+            rstats = aurora_diff.run(store, rereview=rereview or force, progress=prog, stop_check=stop_check,
+                                     plan=pv.block_for)
+        if rstats is None and agy_bridge.enabled() and agy_bridge.mode() == "replace":
             rstats = agy_bridge.run(store, rereview=rereview or force, progress=prog, stop_check=stop_check)
+        if rstats is not None and rstats.get("n_left"):
+            alt = rstats
+            rstats = stage_review.run(store, pv, model=model, stop_check=stop_check, progress=prog, rereview=False,
+                                      pair_sink=pair_raw if cfg.suggest_pairs() else None)
+            rstats["diff_review"] = alt
+            # soát LẠI: câu của khúc lỗi còn rv=1 từ trước → review gốc (rereview=False) không làm → giữ bản cũ, báo thật
+            uncovered = max(0, int(alt["n_left"]) - int(rstats.get("n_todo") or 0))
+            if uncovered:
+                rstats["n_left"] = int(rstats.get("n_left") or 0) + uncovered
+            store.note("review", None, f"nhánh diff còn {alt['n_left']} câu → review gốc làm nốt")
         if rstats is None:
             rstats = stage_review.run(store, pv, model=model, stop_check=stop_check, progress=prog,
                                       rereview=rereview or force,
                                       pair_sink=pair_raw if cfg.suggest_pairs() else None)
+            if aurora_diff.enabled() and aurora_diff.mode() == "post":
+                a_post = aurora_diff.run(store, rereview=True, progress=prog, stop_check=stop_check, plan=pv.block_for)
+                if a_post:
+                    rstats["aurora_diff_post"] = a_post
             if agy_bridge.enabled() and agy_bridge.mode() == "post":
                 agy_post = agy_bridge.run(store, rereview=True, progress=prog, stop_check=stop_check)
                 if agy_post:

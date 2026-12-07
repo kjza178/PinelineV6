@@ -1,6 +1,14 @@
 # CHANGELOG — V6
 
 ## 2026-12-07
+- **Soát «chỉ trả câu sửa» qua Aurora bằng 1 file gộp** (MẶC ĐỊNH TẮT, `AURORA_DIFF=1`): theo kiểm thực tế của user —
+  `POST /v1/files` không dính X-Aurora-Account-Id (2 file rời → 2 account → chat chỉ đọc 1 file → `changes: []`). Nay
+  gộp cả phim thành MỘT `sub_zh_vi.txt` («INDEX\tZH\tVI», đuôi .txt vì .tsv bị 400), upload 1 lần, soát từng khúc
+  INDEX a..b (`AURORA_DIFF_CHUNK`, 300) với cùng file_id + account_id; mỗi khúc kèm khối kế hoạch phim (nhân vật / xưng
+  hô / thuật ngữ — PlanView.block_for); bỏ `<think>`/`<escape>`/fence trước khi đọc JSON; giữ số viết bằng chữ cho TTS.
+  Khúc lỗi → câu của khúc đó do review gốc làm nốt (cả nhánh agy_bridge cũng vậy). Phần kiểm + thay câu dùng chung
+  (`translate_simple/diff_review.py`). Khoá: `AURORA_DIFF_MODE` replace|post, `AURORA_DIFF_MODEL`,
+  `AURORA_DIFF_MAX_TOKENS` (12000), `AURORA_DIFF_PROMPT`. tests/test_aurora_diff.py. **Restart server.**
 - **Nhánh soát dự phòng Antigravity (agy) — «chỉ trả câu sửa»** (MẶC ĐỊNH TẮT). Bridge `tools/agy_bridge/server.py`
   (chạy trên máy có agy, `start_bridge.bat`, cổng 8787, mặc định chỉ nghe 127.0.0.1): nhận 2 file SRT, agy đọc file và
   chỉ ghi `changes.json` = các câu CẦN SỬA `{i, vi, why}`; bridge kiểm (loại mục ngoài phạm vi / rỗng / còn chữ Hán),

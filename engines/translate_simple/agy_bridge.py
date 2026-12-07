@@ -19,6 +19,8 @@ from typing import Callable
 
 from core import config
 
+from . import diff_review
+
 STEP = "agy_bridge"
 
 
@@ -145,26 +147,7 @@ def run(store, *, rereview: bool = False, progress: Callable | None = None, stop
             if data.get("status") in ("failed", "cancelled"):
                 raise RuntimeError(f"bridge {data.get('status')}: {data.get('error')}")
         changes = _fetch_changes(rq, base, job_id, headers, sent_vi)
-        n_changed = 0
-        for c in changes:
-            try:
-                pos = int(c.get("i")) - 1
-            except (TypeError, ValueError):
-                continue
-            new = str(c.get("vi") or "").strip()
-            if not 0 <= pos < len(targets) or not new:
-                continue
-            row = targets[pos]
-            if row.get("manual"):           # user vừa sửa tay trong lúc chờ → giữ bản của user
-                continue
-            old = row.get("vi") or ""
-            if new == old.strip():
-                continue
-            why = str(c.get("why") or "").strip()
-            row["vi"] = new
-            row["s_act"], row["s_step"], row["s_why"] = STEP, STEP, why
-            store._trace(STEP, row.get("i"), old, new, why or "agy sửa")
-            n_changed += 1
+        n_changed = diff_review.apply(store, targets, changes, STEP)
         for r in targets:                   # agy đã đọc + chấp nhận mọi câu còn lại
             if not r.get("manual"):
                 r["rv"] = 1
