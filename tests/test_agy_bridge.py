@@ -156,3 +156,22 @@ def test_stop_cancels_bridge_job(client):
         ab.run(st, stop_check=lambda: True)
     jobs = list((srv.JOBS_DIR).iterdir())
     assert len(jobs) == 1 and json.loads((jobs[0] / "meta.json").read_text(encoding="utf-8"))["status"] in ("cancelled", "done")
+
+
+def test_plan_file_sent_saved_and_in_prompt(client):
+    srv, _, reply = client
+    st = _Store(_rows())
+    plan = "NHÂN VẬT:\n  - 丁一 = Đinh Nhất\nXƯNG HÔ BẮT BUỘC (người nói → người nghe):\n  - Đinh Nhất → Lâm Phàm: tôi / cậu"
+    assert ab.run(st, plan_text=plan)["n_todo"] == 2
+    job = next(srv.JOBS_DIR.iterdir())
+    assert (job / "plan.txt").read_text(encoding="utf-8") == plan
+    p = reply["seen"][-1]
+    assert "KẾ HOẠCH PHIM" in p and "plan.txt" in p and "XƯNG HÔ BẮT BUỘC" in p and "3 file" in p
+
+
+def test_no_plan_prompt_unchanged(client):
+    srv, _, reply = client
+    ab.run(_Store(_rows()))
+    job = next(srv.JOBS_DIR.iterdir())
+    assert not (job / "plan.txt").exists()
+    assert "KẾ HOẠCH PHIM" not in reply["seen"][-1] and "2 file" in reply["seen"][-1]

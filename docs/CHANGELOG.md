@@ -1,6 +1,11 @@
 # CHANGELOG — V6
 
 ## 2026-12-07
+- **Antigravity bridge nhận kế hoạch phim**: trước agy chỉ nhận 2 file SRT → tự suy tên / xưng hô, có thể đổi khác bản
+  deepseek đã dịch theo plan (mà luồng có so lại không còn bước kiểm xưng hô). Nay V6 gửi kèm `plan.txt` (plan ĐẦY ĐỦ:
+  nhân vật ZH = VI, xưng hô bắt buộc theo cặp, cảnh, thuật ngữ — `film_context.plan_block_full`); bridge lưu và dặn agy
+  đọc trước, giữ đúng tên / xưng hô đã chốt, chỉ sửa khi bản nháp sai so với file. Bridge cũ bỏ qua file này.
+  **Restart server + chép lại tools/agy_bridge/server.py sang máy agy.**
 - **Luồng dịch gọn khi có bản «so lại»** (quyết định chủ dự án): deepseek DỊCH (dự phòng Aurora / local như cũ) →
   GPT qua Aurora (`AURORA_DIFF=1`) hoặc Antigravity (`AGY_BRIDGE_URL`) SO LẠI cả phim, chỉ trả câu sửa → hậu kỳ chỉ
   KIỂM NHẸ: hậu kỳ tất định (dấu nghìn / gỡ lặp ASR / khoá thuật ngữ, không gọi AI) + câu TRỐNG / CÒN CHỮ HÁN → 1 lượt

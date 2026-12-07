@@ -68,3 +68,20 @@ def test_compare_failed_falls_back_to_full(tmp_path, monkeypatch):
     monkeypatch.setattr(validate, "validate", lambda *a, **k: called.append(1) or orig(*a, **k))
     res = pipeline.run(wd, "Tiếng Việt")
     assert res["status"] == "done" and called and "compare" not in res["review"]
+
+
+def test_agy_gets_full_plan(tmp_path, monkeypatch):
+    wd = _job(tmp_path)
+    monkeypatch.setattr(llm, "chat", FakeLLM("good"))
+    monkeypatch.setattr(aurora_diff, "enabled", lambda: False)
+    monkeypatch.setattr(agy_bridge, "enabled", lambda: True)
+    got = {}
+
+    def fake_agy(store, *, rereview, progress=None, stop_check=None, plan_text=""):
+        got["plan"] = plan_text
+        return {"n_todo": 5, "n_ok": 5, "n_left": 0, "n_changed": 0, "agy_bridge": True}
+
+    monkeypatch.setattr(agy_bridge, "run", fake_agy)
+    res = pipeline.run(wd, "Tiếng Việt")
+    assert res["status"] == "done" and "lite_check" in res["review"]
+    assert "NHÂN VẬT" in got["plan"] and "XƯNG HÔ BẮT BUỘC" in got["plan"]

@@ -492,7 +492,9 @@ def run(work_dir: str | Path, target: str = "Tiếng Việt", *, force: bool = F
         if aurora_diff.enabled():
             compared = aurora_diff.run(store, rereview=True, progress=prog, stop_check=stop_check, plan=pv.block_for)
         if compared is None and agy_bridge.enabled():
-            compared = agy_bridge.run(store, rereview=True, progress=prog, stop_check=stop_check)
+            from .film_context import plan_block_full
+            compared = agy_bridge.run(store, rereview=True, progress=prog, stop_check=stop_check,
+                                      plan_text=plan_block_full(pv))
         if compared is not None:
             rstats["compare"] = compared
         # R1.1: soát LẠI mà còn câu chưa soát lại được (lô lỗi) — các câu đó giữ bản cũ (rv=1 từ trước) nên cổng

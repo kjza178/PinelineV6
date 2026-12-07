@@ -5,7 +5,8 @@
   AGY_BRIDGE_TIMEOUT  giây tối đa chờ 1 job; trống = tự tính theo số câu (≥ 15 phút)
   AGY_BRIDGE_PROMPT   yêu cầu bổ sung gửi kèm
 
-Gửi 2 file SRT (ZH + VI nháp, đánh số 1..N theo các câu cần soát). Bridge chỉ trả CÁC CÂU CẦN SỬA {i, vi, why};
+Gửi 2 file SRT (ZH + VI nháp, đánh số 1..N theo các câu cần soát) + plan.txt (kế hoạch phim đầy đủ: nhân vật,
+xưng hô bắt buộc, cảnh, thuật ngữ — 2026-12-07; bridge cũ bỏ qua file này). Bridge chỉ trả CÁC CÂU CẦN SỬA {i, vi, why};
 ở đây thay đúng câu đó (ghi trace «agy_bridge»), câu khác giữ nguyên; mọi câu đã gửi được tính là đã soát (rv=1).
 Chạy SAU lượt dịch bằng model chính (pipeline bước 3b — «so lại», khi Aurora diff tắt / lỗi). Bridge tắt / lỗi /
 quá giờ → trả None: giữ bản model chính, hậu kỳ đầy đủ như cũ (không hỏng job). Bấm Dừng → huỷ job ở bridge.
@@ -90,7 +91,7 @@ def _fetch_changes(rq, base: str, job_id: str, headers: dict, sent_vi: list[str]
 
 
 def run(store, *, rereview: bool = False, progress: Callable | None = None, stop_check: Callable | None = None,
-        save_method: str = "write") -> dict | None:
+        save_method: str = "write", plan_text: str = "") -> dict | None:
     """Soát các câu chưa soát (rereview: mọi câu) qua bridge. Trả thống kê như stage_review.run, hoặc None = dùng
     hậu kỳ đầy đủ. Câu tay (manual) / rác (junk) không gửi, không bị đụng."""
     base = _key("AGY_BRIDGE_URL").rstrip("/")
@@ -121,7 +122,9 @@ def run(store, *, rereview: bool = False, progress: Callable | None = None, stop
             progress(f"AGY bridge: gửi {len(targets)} câu…", force_write=True)
         resp = rq.post(f"{base}/jobs", headers=headers, timeout=60,
                        files={"zh_srt": ("sub.zh.srt", build_srt(targets, "zh").encode("utf-8"), "text/plain"),
-                              "vi_srt": ("sub.vi.srt", build_srt(targets, "vi").encode("utf-8"), "text/plain")},
+                              "vi_srt": ("sub.vi.srt", build_srt(targets, "vi").encode("utf-8"), "text/plain"),
+                              **({"plan_txt": ("plan.txt", plan_text.encode("utf-8"), "text/plain")}
+                                 if plan_text.strip() else {})},
                        data={"extra_prompt": _key("AGY_BRIDGE_PROMPT")})
         resp.raise_for_status()
         job_id = resp.json()["job_id"]
